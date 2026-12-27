@@ -3,8 +3,10 @@
 // 보안 설정의 존재 여부를 파일·라인 근거와 함께 보고한다. 기본은 오프라인이며 offline=false 일 때만 OSV 로 알려진 취약점을 조회한다.
 // v0.34: 기준 출처를 parent 직접 → 계열(BOM import·버전 속성) → Spring Boot BOM 전체 → RTE 모듈 전이 순으로 넓혀 '기준 없음'을 줄이고,
 //        항목마다 basis 로 어느 기준과 대조했는지 적는다. Boot parent 프로젝트는 Boot BOM 을, 그 밖은 RTE 전이를 먼저 본다.
+import { loadRulePacks, packDependencyRule, rulePackInfo, type RulePackInfo } from "./rule-packs.js";
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { createHash } from "node:crypto";
 import { diagnoseProject } from "./diagnose.js";
 import { stripJavaComments, stripMarkupComments } from "./secure-coding.js";
 import { DOWNLOAD_TIMEOUT_MS, fetchWithTimeout } from "./shared.js";
@@ -14,7 +16,7 @@ import { lineAt, loadMigrationRules, parsePomDeps, parsePomProperties, resolvePr
 import { resolveDependencyTree, type DependencyTreeResult, type ResolveScope } from "./dependency-tree.js";
 import type { Runner } from "./build-runner.js";
 import { subProgress, throwIfAborted, type Progress } from "./progress.js";
-import { L, tr } from "./lang.js";
+import { L, tr, isEn } from "./lang.js";
 
 export interface BaselineManaged { groupId: string; artifactId: string; version: string; scope?: string; type?: string; sources: ("web" | "boot")[]; versionBySource?: Record<string, string>; parentVersion?: string }
 export interface DependencyBaseline {
@@ -67,6 +69,38 @@ export function loadDependencyBaseline(version?: string | null): DependencyBasel
   if (!b) { b = JSON.parse(fs.readFileSync(file ? new URL(`../catalog/${file}`, import.meta.url) : BASELINE_URL, "utf8")) as DependencyBaseline; cache.set(key, b); }
   return b;
 }
+/**
+ * v1.28: 공식 parent 가 그 좌표의 버전을 **실제로 관리하는지**(버전 없이 선언해도 빌드되는지) — parent 직접 관리, parent 가 import 하는 BOM 의 구성원,
+ * Boot parent 면 상속한 Spring Boot BOM. 계열(groupId 접두) 추정·RTE 전이 버전은 관리가 아니므로 넣지 않는다. 관리하면 그 버전, 아니면 null.
+ */
+export function managedVersionIn(baseline: DependencyBaseline, kind: "web" | "boot", groupId: string, artifactId: string): string | null {
+  const key = `${groupId}:${artifactId}`;
+  const exact = baseline.managed.find((x) => x.groupId === groupId && x.artifactId === artifactId && (!x.sources || x.sources.includes(kind)));
+  if (exact) return exact.versionBySource?.[kind] || exact.version;
+  if (kind === "boot" && baseline.boot?.managed[key]) return baseline.boot.managed[key];
+  const member = (baseline.bomMembers ?? []).filter((b) => b.sources.includes(kind) && key in b.members).sort((a, b) => (a.order[kind] ?? 99) - (b.order[kind] ?? 99))[0];
+  return member ? member.members[key] : null;
+}
+
+/** v1.28: parent 가 import 하지만 구성원을 펼쳐 두지 않은 BOM(달력 버전의 BOM 묶음 — spring-cloud-dependencies·reactor-bom 등)이 그 groupId 를 관리할 수 있는지 */
+export function parentImportsBomFor(baseline: DependencyBaseline, kind: "web" | "boot", groupId: string): string | null {
+  const expanded = new Set((baseline.bomMembers ?? []).map((b) => b.bom.split(":").slice(0, 2).join(":")));
+  const hit = baseline.managed.find((x) => /-(bom|dependencies)$/.test(x.artifactId) && (!x.sources || x.sources.includes(kind)) && !expanded.has(`${x.groupId}:${x.artifactId}`) && (groupId === x.groupId || groupId.startsWith(`${x.groupId}.`) || x.groupId.startsWith(`${groupId}.`)));
+  return hit ? `${hit.groupId}:${hit.artifactId}:${hit.version}` : null;
+}
+
+/** v1.28: 버전 없이 선언했는데 이 parent 가 관리하지 않는 좌표 — 같은 groupId 에서 이름 끝 숫자만 다른 관리 좌표(예: …-servlet6 → …-servlet5)가 있으면 대안으로 */
+export function managedAlternative(baseline: DependencyBaseline, kind: "web" | "boot", groupId: string, artifactId: string): { artifactId: string; version: string } | null {
+  const stem = artifactId.replace(/\d+$/, "");
+  if (stem === artifactId) return null;
+  for (const x of baseline.managed) {
+    if (x.groupId !== groupId || x.artifactId === artifactId || x.artifactId.replace(/\d+$/, "") !== stem) continue;
+    const v = managedVersionIn(baseline, kind, groupId, x.artifactId);
+    if (v) return { artifactId: x.artifactId, version: v };
+  }
+  return null;
+}
+
 /** v1.3: 기본 기준보다 새 기준(parent 계열) 목록 — 안내용 */
 export function newerBaselines(than: DependencyBaseline = loadDependencyBaseline()): DependencyBaseline[] {
   return Object.keys(BASELINE_FILES).map((m) => loadDependencyBaseline(`${m}.0`)).filter((b) => versionBelow(than.rte.version, b.rte.version) === true);
@@ -100,6 +134,8 @@ export interface DependencyFinding {
   /** v0.47: 멀티 모듈 작업공간이면 이 항목이 속한 모듈 */
   module?: string;
   note?: string;
+  /** v1.23: 이 판정을 정한 규칙 팩 이름(동봉 기준이면 없음) */
+  source?: string;
 }
 export interface SecurityCheck { id: string; title: string; status: "ok" | "missing" | "n/a"; evidence: { file: string; line: number; text: string }[]; hint: string }
 export interface Vulnerability { dependency: string; version: string; ids: string[] }
@@ -129,7 +165,45 @@ export interface CheckDependenciesResult {
     summary: Record<DependencyStatus, number>;
     error?: string;
   };
+  /** v1.23: 적용한 규칙 팩(있을 때만) */
+  rulePacks?: RulePackInfo[];
+  /** v1.28: 로컬 Maven 저장소에 받아 둔 공식 parent·RTE BOM 이 지금 배포본과 같은지(같은 버전 번호로 다시 배포된 경우) — 저장소가 없거나 사본이 없으면 생략 */
+  localRepository?: { dir: string; checked: number; stale: StaleLocalPom[] };
   notes: string[];
+}
+export interface StaleLocalPom { groupId: string; artifactId: string; version: string; path: string; expectedSha256: string; actualSha256: string }
+
+/** v1.28: 로컬 Maven 저장소 위치 — EGOVFRAME_MAVEN_LOCAL_REPO > MAVEN_OPTS 의 -Dmaven.repo.local > ~/.m2/settings.xml 의 localRepository > ~/.m2/repository */
+export function mavenLocalRepository(env: NodeJS.ProcessEnv = process.env, home: string = env.HOME || env.USERPROFILE || ""): string | null {
+  if (env.EGOVFRAME_MAVEN_LOCAL_REPO) return env.EGOVFRAME_MAVEN_LOCAL_REPO;
+  const opt = (env.MAVEN_OPTS ?? "").match(/-Dmaven\.repo\.local=("([^"]+)"|(\S+))/);
+  if (opt) return opt[2] ?? opt[3];
+  if (!home) return null;
+  const settings = read(path.join(home, ".m2", "settings.xml")).replace(/<!--[\s\S]*?-->/g, "");
+  const lr = settings.match(/<localRepository>\s*([^<]+?)\s*<\/localRepository>/)?.[1];
+  if (lr && !/\$\{/.test(lr)) return lr.replace(/^~(?=[\/\\])/, home);
+  return path.join(home, ".m2", "repository");
+}
+
+/**
+ * v1.28: 같은 버전 번호로 다시 배포된 공식 parent·RTE BOM 의 옛 사본 찾기 — 표준프레임워크 5.1.0 parent·egovframe-rte-root 는 Final 태그 전에
+ * 여러 번 다시 배포됐다(11-10 → 11-16 Beta 2: Servlet 6.0 → 5.0, JUnit 6 → 5.12, r2dbc 관리 복귀). Maven 은 이미 받은 릴리스 버전을 다시 받지 않으므로
+ * (-U 로도 갱신되지 않음) 먼저 받아 둔 PC 에서는 옛 내용으로 빌드된다. 기준(dependency-baseline)의 sha256 과 로컬 사본을 견준다.
+ */
+export function staleLocalPoms(baseline: DependencyBaseline, repoDir: string | null): { dir: string; checked: number; stale: StaleLocalPom[] } | null {
+  if (!repoDir || !fs.existsSync(repoDir)) return null;
+  const pins = [...baseline.sources.map((s) => ({ groupId: s.groupId, artifactId: s.artifactId, version: s.version, url: s.url, sha256: s.sha256 })), ...(baseline.rte.bom ? [{ groupId: "org.egovframe.rte", artifactId: baseline.rte.bom.artifactId, version: baseline.rte.bom.version, url: baseline.rte.bom.url, sha256: baseline.rte.bom.sha256 }] : [])];
+  const stale: StaleLocalPom[] = [];
+  let checked = 0;
+  for (const p of pins) {
+    const rel = [...p.groupId.split("."), p.artifactId, p.version, `${p.artifactId}-${p.version}.pom`];
+    const abs = path.join(repoDir, ...rel);
+    if (!fs.existsSync(abs)) continue;
+    checked++;
+    const actual = createHash("sha256").update(fs.readFileSync(abs)).digest("hex");
+    if (actual !== p.sha256) stale.push({ groupId: p.groupId, artifactId: p.artifactId, version: p.version, path: abs, expectedSha256: p.sha256, actualSha256: actual });
+  }
+  return checked ? { dir: repoDir, checked, stale } : null;
 }
 export type OsvQuery = (queries: { package: { name: string; ecosystem: "Maven" }; version: string }[]) => Promise<{ results: { vulns?: { id: string }[] }[] }>;
 export interface CheckDependenciesOptions {
@@ -144,8 +218,13 @@ export interface CheckDependenciesOptions {
   platform?: NodeJS.Platform | string;
   /** v1.2: 진행 알림·취소(signal) — resolve=true 일 때 모듈별 트리 해석을 보고하고, 취소되면 AbortError 를 던진다 */
   progress?: Progress;
+  /** v1.28: 로컬 Maven 저장소 경로(테스트용 — 생략하면 mavenLocalRepository(), null 이면 확인하지 않음) */
+  mavenLocalRepository?: string | null;
+  /** v1.23: 규칙 팩 디렉터리(없으면 환경 변수 EGOVFRAME_RULE_PACKS) */
+  rulePacks?: string[];
 }
 
+export { classifyBundled as classifyDependency };
 // v1.3: 표준프레임워크가 다시 빌드해 자체 저장소에만 올린 좌표(예: spring-security 6.5.11-egov.1)
 export const EGOV_REBUILD_RE = /-egov\.\d+$/;
 export const isEgovRebuild = (version: string | null | undefined): boolean => !!version && EGOV_REBUILD_RE.test(version);
@@ -165,7 +244,7 @@ export const defaultOsvQuery: OsvQuery = async (queries) => {
 const SKIP_SCOPES = new Set<string>(); // 모든 scope 를 본다(test 도 취약점 대상)
 
 /** 좌표 하나를 분류한다(순수 함수, 테스트 대상). */
-export function classifyDependency(
+function classifyBundled(
   dep: { groupId: string; artifactId: string; version: string | null; resolvedVersion: string | null },
   ctx: { baseline: DependencyBaseline; rules: MigrationRules; parentKind: ParentInfo["kind"] },
 ): { status: DependencyStatus; baseline: string | null; basis: DependencyBasis | null; note?: string } {
@@ -390,6 +469,24 @@ function scanCsrf(dir: string, files: string[]): { enabled: SecurityCheck["evide
 export async function checkDependencies(opts: CheckDependenciesOptions): Promise<CheckDependenciesResult> {
   let baseline = loadDependencyBaseline();
   const rules = loadMigrationRules();
+  // v1.23: 규칙 팩의 금지 좌표·최소 버전은 동봉 기준 판정 위에 얹는다(금지 → replace, 최소 버전 미만 → outdated)
+  const packs = loadRulePacks(opts.rulePacks).filter((p) => p.dependencies);
+  const classifyDependency = (dep: Parameters<typeof classifyBundled>[0], ctx: Parameters<typeof classifyBundled>[1]): ReturnType<typeof classifyBundled> & { source?: string } => {
+    const c = classifyBundled(dep, ctx);
+    if (!packs.length) return c;
+    const hit = packDependencyRule(packs, dep.groupId, dep.artifactId);
+    if (!hit) return c;
+    const en = isEn();
+    if (hit.kind === "banned") {
+      const b = hit.rule;
+      if (b.versionBelow && (!dep.resolvedVersion || versionBelow(dep.resolvedVersion, b.versionBelow) !== true)) return c;
+      return { status: "replace", baseline: b.replacement ?? null, basis: null, note: `[${hit.pack}] ${(en && b.reason_en) || b.reason}${b.versionBelow ? L(` (${b.versionBelow} 미만 금지)`, ` (banned below ${b.versionBelow})`) : ""}`, source: hit.pack };
+    }
+    const m = hit.rule;
+    if (c.status === "legacy" || c.status === "replace") return c;
+    if (dep.resolvedVersion && versionBelow(dep.resolvedVersion, m.version) === true) return { status: "outdated", baseline: m.version, basis: null, note: `[${hit.pack}] ${(en && m.reason_en) || m.reason || L(`기관 최소 버전 ${m.version}`, `organisation minimum ${m.version}`)}`, source: hit.pack };
+    return c;
+  };
   const offline = opts.offline ?? true;
   const dir = path.resolve(opts.projectDir);
   const diag = diagnoseProject({ projectDir: dir });
@@ -413,20 +510,45 @@ export async function checkDependencies(opts: CheckDependenciesOptions): Promise
     const used = (parent.kind === "web" || parent.kind === "boot") ? parent.version : diag.egovVersion;
     const picked = loadDependencyBaseline(used);
     if (picked !== baseline) { baseline = picked; notes.push(L(`${used} 프로젝트 — 의존성 기준을 표준프레임워크 ${picked.rte.version} 기준(조사일 ${picked.surveyedAt}${picked.rte.bom ? `, BOM ${picked.rte.bom.artifactId}` : ""})으로 바꿔 판정합니다.`, `${used} project — dependencies are assessed against the eGovFrame ${picked.rte.version} baseline (surveyed ${picked.surveyedAt}${picked.rte.bom ? `, BOM ${picked.rte.bom.artifactId}` : ""}).`)); }
-    else if (parent.kind === "web" || parent.kind === "boot") for (const n of newerBaselines(baseline)) notes.push(L(`표준프레임워크 ${n.rte.version} parent 가 저장소에 배포돼 있습니다(GitHub 태그 없음) — migrate_egovframe_project(target="${n.rte.version}") 로 갱신 항목을 볼 수 있습니다.`, `The eGovFrame ${n.rte.version} parent is published to the repository (no GitHub tag) — migrate_egovframe_project(target="${n.rte.version}") shows the update items.`));
+    else if (parent.kind === "web" || parent.kind === "boot") for (const n of newerBaselines(baseline)) notes.push(L(`표준프레임워크 ${n.rte.version} parent 가 나와 있습니다(공식 템플릿이 쓰는 버전 · 실행환경 저장소의 Final 태그는 아직 없음) — migrate_egovframe_project(target="${n.rte.version}") 로 갱신 항목을 볼 수 있습니다.`, `The eGovFrame ${n.rte.version} parent is available (used by the official templates; no Final tag in the runtime repository yet) — migrate_egovframe_project(target="${n.rte.version}") shows the update items.`));
+  }
+  // v1.28: 로컬 Maven 저장소의 공식 parent·RTE BOM 사본이 지금 배포본과 다른지(같은 버전으로 다시 배포됨) — Maven 프로젝트이고 공식 parent 일 때
+  let localRepository: CheckDependenciesResult["localRepository"];
+  if (buildSystem === "maven" && (parent.kind === "web" || parent.kind === "boot") && parent.version === baseline.rte.version) {
+    const lr = staleLocalPoms(baseline, opts.mavenLocalRepository === undefined ? mavenLocalRepository() : opts.mavenLocalRepository);
+    if (lr) {
+      localRepository = lr;
+      for (const st of lr.stale) notes.push(L(`로컬 Maven 저장소의 ${st.artifactId} ${st.version} 이 지금 배포본과 다릅니다(같은 버전 번호로 다시 배포되기 전의 사본, sha256 ${st.actualSha256.slice(0, 12)}… ≠ ${st.expectedSha256.slice(0, 12)}…) — Maven 은 이미 받은 릴리스를 다시 받지 않아(-U 로도 갱신 안 됨) 이 PC 에서는 옛 관리 버전으로 빌드됩니다. ${path.dirname(st.path)} 를 지우고 다시 빌드하세요.`, `The local Maven repository copy of ${st.artifactId} ${st.version} differs from the current release (a copy from before it was redeployed under the same version, sha256 ${st.actualSha256.slice(0, 12)}… ≠ ${st.expectedSha256.slice(0, 12)}…) — Maven does not re-download a release it already has (not even with -U), so this PC builds with the old managed versions. Delete ${path.dirname(st.path)} and rebuild.`));
+    }
   }
   if (parent.kind !== "none" && multi && !fs.existsSync(path.join(dir, "pom.xml")) === false && !/<parent>/.test(read(path.join(dir, "pom.xml")))) notes.push(L(`루트 pom 에 parent 가 없어 모듈 parent(${parent.artifactId}:${parent.version})를 대표로 봅니다.`, `The root pom has no parent; the module parent (${parent.artifactId}:${parent.version}) is used as representative.`));
 
   const findings: DependencyFinding[] = [];
   const seen = new Set<string>();
+  // v1.28: 프로젝트가 스스로 버전을 정한 좌표(어느 pom 이든 버전과 함께 선언 — dependencyManagement 포함)와 import BOM 유무
+  const versionedKeys = new Set(raw.filter((d) => d.version).map((d) => `${d.groupId}:${d.artifactId}`));
+  // import BOM 의 groupId 와 겹치는 좌표(예: spring-cloud-dependencies → org.springframework.cloud:*)는 그 BOM 이 관리할 수 있어 판단하지 않는다
+  const importedBomGroups = raw.filter((d) => d.scope === "import").map((d) => d.groupId);
+  const maybeImported = (g: string) => importedBomGroups.some((b) => g === b || g.startsWith(`${b}.`) || b.startsWith(`${g}.`));
   for (const d of raw) {
     if (SKIP_SCOPES.has(d.scope ?? "")) continue;
     const key = `${d.file}\u0000${d.groupId}:${d.artifactId}\u0000${d.version ?? ""}`;
     if (seen.has(key)) continue;
     seen.add(key);
-    const c = classifyDependency(d, { baseline, rules, parentKind: d.parentKind ?? parent.kind });
+    let c = classifyDependency(d, { baseline, rules, parentKind: d.parentKind ?? parent.kind });
+    // v1.28: 버전 없이 선언했는데 parent 가 관리하지 않음 → Maven 빌드 실패("dependencies.dependency.version is missing"). 프로젝트가 직접 버전을 정했거나 import BOM 이 관리할 수 있는 좌표면 판단하지 않는다.
+    const pk = d.parentKind ?? parent.kind;
+    if (!d.version && c.status === "managed" && (pk === "web" || pk === "boot") && d.file.endsWith("pom.xml") && !maybeImported(d.groupId) && !parentImportsBomFor(baseline, pk, d.groupId) && !versionedKeys.has(`${d.groupId}:${d.artifactId}`) && !managedVersionIn(baseline, pk, d.groupId, d.artifactId)) {
+      const alt = managedAlternative(baseline, pk, d.groupId, d.artifactId);
+      const prev = [loadDependencyBaseline(), ...newerBaselines()].filter((b) => b !== baseline).map((b) => ({ b, v: managedVersionIn(b, pk, d.groupId, d.artifactId) })).find((x) => x.v);
+      c = { status: "unversioned", baseline: alt ? `${d.groupId}:${alt.artifactId}:${alt.version}` : c.baseline, basis: c.basis, note: [
+        L(`버전이 없는데 이 parent(${baseline.rte.version} 기준)는 이 좌표를 관리하지 않습니다 — Maven 빌드가 "dependencies.dependency.version is missing" 으로 실패합니다`, `No version, and this parent (${baseline.rte.version} baseline) does not manage this coordinate — the Maven build fails with "dependencies.dependency.version is missing"`),
+        prev ? L(`표준프레임워크 ${prev.b.rte.version} parent 는 ${prev.v} 로 관리했습니다`, `the eGovFrame ${prev.b.rte.version} parent managed it as ${prev.v}`) : null,
+        alt ? L(`이 parent 가 관리하는 대안: ${d.groupId}:${alt.artifactId}(${alt.version})`, `managed alternative under this parent: ${d.groupId}:${alt.artifactId} (${alt.version})`) : c.baseline ? L(`버전을 명시하세요(기준 ${c.baseline})`, `declare a version (baseline ${c.baseline})`) : L("버전을 명시하세요", "declare a version"),
+      ].filter(Boolean).join(" · ") };
+    }
     const mod = multi ? moduleOf(ws, d.file) : null;
-    findings.push({ file: d.file, line: d.line, groupId: d.groupId, artifactId: d.artifactId, version: d.version, resolvedVersion: d.resolvedVersion, scope: d.scope, status: c.status, baseline: c.baseline, basis: c.basis, origin: "declared", ...(mod ? { module: mod.name } : {}), ...(c.note ? { note: c.note } : {}) });
+    findings.push({ file: d.file, line: d.line, groupId: d.groupId, artifactId: d.artifactId, version: d.version, resolvedVersion: d.resolvedVersion, scope: d.scope, status: c.status, baseline: c.baseline, basis: c.basis, origin: "declared", ...(mod ? { module: mod.name } : {}), ...(c.note ? { note: c.note } : {}), ...(c.source ? { source: c.source } : {}) });
   }
 
   // ── v0.36: 해석된 트리 — 선언에 없는 artifact 는 transitive 로 추가하고, 선언과 다른 버전으로 풀린 좌표는 differs 로 ──
@@ -468,7 +590,7 @@ export async function checkDependencies(opts: CheckDependenciesOptions): Promise
       const c = classifyDependency({ groupId: a.groupId, artifactId: a.artifactId, version: a.version, resolvedVersion: a.version }, { baseline, rules, parentKind: parent.kind });
       rsum[c.status]++;
       transitive++;
-      findings.push({ file: a.file || buildFileDefault, line: 0, groupId: a.groupId, artifactId: a.artifactId, version: a.version, resolvedVersion: a.version, scope: a.scope, status: c.status, baseline: c.baseline, basis: c.basis, origin: "transitive", via: a.via, depth: a.depth, ...(a.module ? { module: a.module } : {}), ...(c.note ? { note: c.note } : {}) });
+      findings.push({ file: a.file || buildFileDefault, line: 0, groupId: a.groupId, artifactId: a.artifactId, version: a.version, resolvedVersion: a.version, scope: a.scope, status: c.status, baseline: c.baseline, basis: c.basis, origin: "transitive", via: a.via, depth: a.depth, ...(a.module ? { module: a.module } : {}), ...(c.note ? { note: c.note } : {}), ...(c.source ? { source: c.source } : {}) });
     }
     resolution = { ran: tree.ran, success: tree.success, scope: tree.scope, command: tree.command, durationMs: tree.durationMs, artifacts: tree.artifacts.length, direct: tree.artifacts.filter((a) => a.depth === 1).length, transitive, differs, summary: rsum, ...(tree.error ? { error: tree.error } : {}) };
     if (!tree.success) notes.push(L(`의존성 트리 해석 실패(${tree.error ?? "원인 미상"}) — 선언된 의존성만 판정했습니다. 명령: ${tree.command}`, `Dependency tree resolution failed (${tree.error ?? "unknown cause"}) — only declared dependencies were assessed. Command: ${tree.command}`));
@@ -509,10 +631,11 @@ export async function checkDependencies(opts: CheckDependenciesOptions): Promise
   checks.push({ id: "security-headers", title: L("보안 응답 헤더(X-Frame-Options·CSP·HSTS 등)", "Security response headers (X-Frame-Options, CSP, HSTS, etc.)"), status: headers.length ? "ok" : "missing", evidence: headers, hint: headers.length ? "" : L("Spring Security headers() 또는 web.xml 필터로 X-Frame-Options·Content-Security-Policy 등을 설정하세요", "Set X-Frame-Options, Content-Security-Policy, etc. via Spring Security headers() or a web.xml filter") });
   checks.push({ id: "https-repositories", title: L("Maven 저장소 URL HTTPS", "Maven repository URLs use HTTPS"), status: repoIssues.length ? "missing" : (buildSystem === "unknown" ? "n/a" : "ok"), evidence: repoIssues, hint: repoIssues.length ? L("http:// 저장소는 중간자 변조에 노출됩니다. https://maven.egovframe.go.kr/maven/ 등 HTTPS 로 바꾸세요(migrate_egovframe_project 가 자동 치환)", "http:// repositories are exposed to man-in-the-middle tampering. Switch to HTTPS such as https://maven.egovframe.go.kr/maven/ (migrate_egovframe_project rewrites this automatically)") : "" });
 
+  if (packs.length) notes.push(L(`규칙 팩 적용: ${packs.map((p) => `${p.name} ${p.version}`).join(", ")} — 팩 기준에 걸린 좌표 ${findings.filter((f) => f.source).length}건`, `Rule packs applied: ${packs.map((p) => `${p.name} ${p.version}`).join(", ")} — ${findings.filter((f) => f.source).length} coordinates matched a pack rule`));
   const result: CheckDependenciesResult = {
     projectDir: dir, buildSystem, offline,
     baseline: { surveyedAt: baseline.surveyedAt, rte: baseline.rte.version, springFramework: baseline.spring.framework, springBoot: baseline.spring.boot, java: baseline.java, bootBom: baseline.boot ? Object.keys(baseline.boot.managed).length : 0, rteTransitive: baseline.rteTransitive ? Object.keys(baseline.rteTransitive.managed).length : 0 },
-    parent, java: { value: javaValue, status: javaStatus }, findings, summary, checks, ...(resolution ? { resolution } : {}), notes,
+    parent, java: { value: javaValue, status: javaStatus }, findings, summary, checks, ...(resolution ? { resolution } : {}), ...(packs.length ? { rulePacks: rulePackInfo(packs) } : {}), ...(localRepository ? { localRepository } : {}), notes,
     ...(multi ? { workspace: { kind: ws.kind, modules: ws.modules.map((m) => {
       const fs_ = findings.filter((f) => f.module === m.name);
       const sm: Record<DependencyStatus, number> = { ok: 0, outdated: 0, managed: 0, legacy: 0, replace: 0, vendor: 0, unknown: 0, unversioned: 0 };

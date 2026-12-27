@@ -86,17 +86,19 @@ try { info = pack.status === 0 ? parsePackJson(pack.stdout) : null; } catch (e) 
 assert(info && info.name === facts.name && info.version === facts.version, `npm pack --dry-run 실행 (${info?.filename ?? `exit ${pack.status}: ${(pack.stderr || pack.stdout || "").slice(0, 300)}`})`);
 assert(parsePackJson(JSON.stringify([{ name: "x", files: [] }])).name === "x" && parsePackJson(`npm warn something\n${JSON.stringify({ x: { name: "x", files: [] } })}`).name === "x" && parsePackJson("no json") === null, "parsePackJson: 배열(npm ≤11)·객체(npm 12)·앞선 경고 허용");
 const files = new Set((info?.files ?? []).map((f) => f.path));
-for (const must of ["package.json", "README.md", "README.en.md", "CHANGELOG.md", "docs/tools.md", "docs/versioning.md", "LICENSE", "dist/index.js", "dist/server.js", "catalog/components.json", "catalog/templates.json", "catalog/migration-rules.json", "catalog/dependency-baseline.json", "catalog/dependency-baseline-5.1.json", "catalog/config-templates.json", "catalog/update-rules.json", "catalog/deploy-rules.json", "catalog/secure-coding-rules.json"])
+for (const must of ["package.json", "README.md", "README.en.md", "CHANGELOG.md", "docs/tools.md", "docs/versioning.md", "LICENSE", "dist/index.js", "dist/server.js", "catalog/components.json", "catalog/templates.json", "catalog/migration-rules.json", "catalog/dependency-baseline.json", "catalog/dependency-baseline-5.1.json", "catalog/config-templates.json", "catalog/update-rules.json", "catalog/deploy-rules.json", "catalog/secure-coding-rules.json", "catalog/operations-rules.json"])
   assert(files.has(must), `tarball 포함: ${must}`);
 assert([...files].some((f) => f.startsWith("catalog/config-templates/") && f.endsWith(".hbs")), "tarball 포함: 동봉 설정 템플릿(.hbs)");
 assert(![...files].some((f) => /^(test|scripts|src|\.github|node_modules)\//.test(f) || f.endsWith(".map") || f === "server.json" || f.startsWith(".")), "tarball 제외: test·scripts·src·.github·소스맵·숨김 파일");
 // v0.46: 규칙 생성기의 입력(큐레이션 *-mapping.json)은 실행에 쓰지 않는다 — 생성 결과(*-rules.json·catalog)만 싣는다
 assert(![...files].some((f) => /^catalog\/[^/]*-mapping\.json$/.test(f)), "tarball 제외: 생성기 입력 catalog/*-mapping.json");
 // v1.2: 기획 기록(docs/planning.md, 160KB+)은 저장소 문서이지 패키지 문서가 아니다 — 영문 응답·_en 규칙 데이터로 압축 크기가 600KB 를 넘어 제외
-assert(!files.has("docs/planning.md") && files.has("docs/design-i18n.md"), "tarball 제외: docs/planning.md(설계 문서는 포함)");
+// v1.24: 설계 문서(docs/design-*.md, 약 250KB)도 저장소 문서로 — 압축 크기가 상한 900KB 를 넘어 제외(README·tools.md 의 링크는 저장소로 이어진다)
+assert(!files.has("docs/planning.md") && ![...files].some((f) => /^docs\/design-.*\.md$/.test(f)) && files.has("docs/tools.md") && files.has("docs/versioning.md"), "tarball 제외: docs/planning.md·설계 문서(docs/design-*.md) — tools.md·versioning.md 는 포함");
 // v0.46: 풀린 크기 상한 2MB → 2.5MB. 0.46.0 이 2.09MB(README 0.29MB·카탈로그 0.6MB·dist)로 여유가 10KB 뿐이었다. 압축 상한(600KB)은 그대로 둔다
 // v1.3: 상한 압축 600KB → 700KB, 풀린 크기 2.5MB → 3MB. parent 버전별 의존성 기준(dependency-baseline-5.1.json, 205KB)이 더해져 1.3.0 이 압축 593KB 로 여유가 없었다
 // v1.11: 상한 압축 700KB → 800KB, 풀린 크기 3MB → 3.5MB. v1.9–v1.11 의 도구 3종(의존성 조치·DB 준비·기동 검증)과 문서로 1.11.0 이 압축 약 725KB·풀면 2.9MB
-assert(info && info.unpackedSize <= 3.5 * 1024 * 1024 && info.size <= 800 * 1024, `tarball 크기 상한 (압축 ${info?.size} ≤ 800KB, 풀면 ${info?.unpackedSize} ≤ 3.5MB)`);
+// v1.17: 압축 상한 800KB → 900KB(풀린 크기 3.5MB 그대로). v1.12–v1.17 의 도구 4종(외부화·구조 지도·운영 점검·포트폴리오)과 규칙 데이터·문서로 1.17.0 이 압축 약 807KB
+assert(info && info.unpackedSize <= 3.5 * 1024 * 1024 && info.size <= 900 * 1024, `tarball 크기 상한 (압축 ${info?.size} ≤ 900KB, 풀면 ${info?.unpackedSize} ≤ 3.5MB)`);
 
 if (process.exitCode) console.error(`release FAIL (${n} assertions)`); else console.log(`release OK (${n} assertions)`);

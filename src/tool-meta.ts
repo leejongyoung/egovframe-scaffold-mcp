@@ -53,6 +53,17 @@ export const TOOL_META: Record<string, ToolMeta> = {
   // v1.7: 프로젝트 소스를 고친다(dryRun 기본, 백업·트랜잭션)
   fix_egovframe_secure_coding: { title: { ko: "보안약점 자동 조치", en: "Fix secure coding weaknesses" }, annotations: destructive() },
   verify_egovframe_startup: { title: { ko: "기동 검증", en: "Verify startup" }, annotations: create(true) },
+  // v1.13: 설정 파일을 고친다(dryRun 기본, 백업·트랜잭션)
+  externalize_egovframe_config: { title: { ko: "설정·비밀값 외부화", en: "Externalize configuration secrets" }, annotations: destructive() },
+  // v1.14: 읽기 전용 정적 해석
+  map_egovframe_project: { title: { ko: "프로젝트 구조 지도·변경 영향", en: "Project structure map and change impact" }, annotations: ro() },
+  // v1.15: 읽기 전용 설정 점검
+  check_egovframe_operations: { title: { ko: "운영 준비 점검", en: "Operations readiness check" }, annotations: ro() },
+  list_egovframe_rules: { title: { ko: "적용 중인 규칙·규칙 팩 검증", en: "Rules in effect and rule pack validation" }, annotations: ro() },
+  check_egovframe_access: { title: { ko: "접근 통제 점검(URL 권한 표)", en: "Access control check (URL permission table)" }, annotations: ro() },
+  check_egovframe_privacy: { title: { ko: "개인정보 흐름·보호조치 점검", en: "Personal data flow and safeguards check" }, annotations: ro() },
+  // v1.17: 프로젝트는 읽기만, outputDir 를 주면 새 파일(portfolio.md·csv·json)만 씀
+  summarize_egovframe_portfolio: { title: { ko: "포트폴리오(기관 단위) 현황", en: "Portfolio (organisation-wide) status" }, annotations: create() },
   prepare_egovframe_database: { title: { ko: "DB 준비·적재 확인", en: "Prepare and check the database" }, annotations: create(true) },
   fix_egovframe_dependencies: { title: { ko: "취약 의존성 자동 조치", en: "Fix vulnerable dependencies" }, annotations: destructive(true) },
   check_egovframe_sbom: { title: { ko: "SBOM 점검 (최소 요소·비교·VEX)", en: "Check SBOM (minimum elements, diff, VEX)" }, annotations: create(true) },

@@ -11,7 +11,7 @@
 
 **무엇을 해 주나**
 
-- **새 프로젝트**: 공식 Initializr 템플릿 22종으로 프로젝트를 만들고, 공통컴포넌트(v5.0.7, 190항목)·AI RAG 계층·CRUD 코드·Spring 설정 파일을 조립합니다. 그 자리에서 빌드·테스트까지 돌립니다.
+- **새 프로젝트**: 공식 Initializr 템플릿 23종으로 프로젝트를 만들고, 공통컴포넌트(v5.0.7, 190항목)·AI RAG 계층·CRUD 코드·Spring 설정 파일을 조립합니다. 그 자리에서 빌드·테스트까지 돌립니다.
 - **3.x/4.x → 5.x 전환**: 진단 → 사본 리허설 → 적용 → 컴파일 검증까지 한 흐름입니다. 공식 RTE·공통컴포넌트 저장소에서 만든 규칙(클래스 331종·컴포넌트 1,089종)으로 자동 치환과 수동 작업을 나눕니다. 이미 5.x 인 프로젝트는 최신 5.0.x 로 맞춥니다.
 - **납품 전 점검**: 의존성 기준 대조·OSV 취약점, CycloneDX·SPDX SBOM 생성과 점검(최소 요소·비교·VEX), 행안부·KISA 개발보안 가이드 보안약점(SARIF), A–D 등급 전환 준비도 평가서를 냅니다.
 - **배포·CI**: Dockerfile·docker-compose·Kubernetes 매니페스트(멀티 모듈·MSA 포함), GitHub Actions·GitLab CI·Jenkins 의 공급망 게이트를 만듭니다. 폐쇄망은 오프라인 번들로 지원합니다.
@@ -54,6 +54,7 @@ npx -y egovframe-scaffold-mcp secure --project . --sarif-path egovframe-secure.s
 | `EGOVFRAME_LANG=en` | 도구 설명과 응답 본문(평가서·전환·의존성·SBOM·보안약점·배포·납품 결과의 라벨·헤더·사유)을 영문으로(v1.2). CLI 는 `--lang en` |
 | `EGOVFRAME_ALLOWED_ROOTS` | 도구가 읽고 쓸 수 있는 디렉터리 제한(여러 개는 OS 경로 구분자로). 미설정 시 제한 없음 |
 | `EGOVFRAME_OFFLINE_BUNDLE` | 폐쇄망 오프라인 번들 디렉터리([폐쇄망](#폐쇄망에서-쓰기)) |
+| `EGOVFRAME_RULE_PACKS` | 기관 규칙 팩 디렉터리(여러 개는 OS 경로 구분자로, 뒤가 이김) — 보안약점·운영·의존성·개인정보 점검에 기관 기준을 얹음(v1.23, [설계](docs/design-rule-packs.md)) |
 | `EGOVFRAME_CACHE_DIR` | 공통컴포넌트 아카이브·태그 미러 캐시 위치(기본 `~/.cache/egovframe-scaffold-mcp`) |
 | `EGOVFRAME_MAVEN_MIRROR` | 사내 Maven 미러(Nexus·Artifactory 프록시) URL — 빌드·테스트·SBOM·의존성 트리의 모든 Maven 요청을 이 미러로(v1.6). 표준프레임워크 저장소가 503 을 자주 낼 때 |
 | `HTTPS_PROXY` + `NODE_USE_ENV_PROXY=1` | 사내 프록시 뒤에서 다운로드가 타임아웃될 때 |
@@ -76,10 +77,10 @@ npx -y egovframe-scaffold-mcp secure --project . --sarif-path egovframe-secure.s
 
 1. `migrate_egovframe_project(projectDir)` — 읽기 전용 진단. 자동 치환 가능한 항목과 사람이 봐야 할 항목을 나눕니다.
 2. `rehearse_egovframe_migration(projectDir)` — 프로젝트 사본에서 재조립 → 전환 적용 → JDK 17 컴파일 → pom 맞춤 → 컴파일을 실제로 돌려 남는 오류 수를 알려 줍니다. 원본은 건드리지 않습니다.
-3. `reassemble_egovframe_components(projectDir, apply=true)` — 복사해 둔 공통컴포넌트 소스를 v5.0.7 로 바꾸고, 직접 수정한 부분은 패치로 남깁니다.
+3. `reassemble_egovframe_components(projectDir, apply=true)` — 복사해 둔 공통컴포넌트 소스를 v5.0.7 로 바꾸고, 직접 수정한 부분은 패치로 남깁니다. `reapply=true` 면 충돌 없는 수정은 3-way 병합으로 자동으로 다시 붙이고 충돌만 작업 목록에 남깁니다.
 4. `migrate_egovframe_project(projectDir, apply=true, verify=true)` — 적용하고 컴파일해 오류를 수동 항목과 연결합니다. 백업과 작업 목록이 남습니다.
 
-이미 5.x 라면 `migrate_egovframe_project(target="5.0.2")` 가 parent·RTE 버전을 최신 5.0.x 로 맞춥니다. 공식 Initializr 템플릿도 parent 가 5.0.0·5.0.1 로 나오므로 새 프로젝트에도 `create_egovframe_project(alignParent=true)` 로 같은 갱신을 적용할 수 있습니다.
+이미 5.x 라면 `migrate_egovframe_project(target="5.0.2")` 가 parent·RTE 버전을 최신 5.0.x 로 맞춥니다. 공식 템플릿은 2026-11 말부터 parent 5.1.0 으로 나옵니다(v1.26.3 — 그 전 버전의 서버가 만든 프로젝트는 5.0.0·5.0.1). 5.0.x 프로젝트라면 새 프로젝트에도 `create_egovframe_project(alignParent=true)` 로 같은 갱신을 적용할 수 있습니다.
 
 **납품 전에 점검하기**
 
@@ -94,7 +95,7 @@ npx -y egovframe-scaffold-mcp secure --project . --sarif-path egovframe-secure.s
 
 > "이 프로젝트를 컨테이너로 띄울 수 있게 Dockerfile 이랑 compose, 쿠버네티스 매니페스트 만들어 줘."
 
-`generate_egovframe_deploy(projectDir, dryRun=false)` — Classic war 는 Tomcat, Boot jar 는 Temurin JRE 기반의 비루트 이미지, DB 컨테이너가 붙은 compose, 프로브·리소스 제한이 있는 k8s 매니페스트를 만듭니다. 공식 MSA 템플릿 같은 멀티 모듈은 서비스마다 이미지를 만들고 `localhost` 참조를 서비스 이름으로 바꿉니다. 폐쇄망이면 `imageRegistry` 로 사내 레지스트리를 지정합니다.
+`generate_egovframe_deploy(projectDir, dryRun=false)` — Classic war 는 Tomcat, Boot jar 는 Temurin JRE 기반의 비루트 이미지, DB 컨테이너가 붙은 compose, 프로브·리소스 제한이 있는 k8s 매니페스트를 만듭니다. 공식 MSA 템플릿 같은 멀티 모듈은 서비스마다 이미지를 만들고 `localhost` 참조를 서비스 이름으로 바꿉니다. 폐쇄망이면 `imageRegistry` 로 사내 레지스트리를 지정합니다. `observability="otel"` 을 주면 OpenTelemetry 에이전트와 수집기도 함께 만들어 trace·metric·log 를 내보냅니다(v1.16).
 
 **기존 프로젝트 파악하기**
 
@@ -109,6 +110,13 @@ npx -y egovframe-scaffold-mcp sbom       --project . --write --offline=false --s
 npx -y egovframe-scaffold-mcp sbom-check --project . --fail-on minimum            # 제출 최소 요소 미달이면 실패
 npx -y egovframe-scaffold-mcp secure     --project . --sarif-path egovframe-secure.sarif --fail-on high
 npx -y egovframe-scaffold-mcp assess     --project . --offline=false --step-summary --fail-on supplyChain:C
+```
+
+**이미 있는 항목은 두고 새로 생긴 것만 막기(v1.26)** — 점검 결과를 기준선으로 저장해 두면 `new`(새 항목 수)로 게이트를 걸 수 있습니다. `secure`·`ops`·`privacy`·`access`·`validate` 가 지원합니다. 자세한 내용은 [docs/tools.md](docs/tools.md#점검-기준선--새-항목만-게이트-baselinepath-v126).
+
+```bash
+npx -y egovframe-scaffold-mcp access --project . --json-out .egovframe/baseline/access.json      # 기준선(커밋)
+npx -y egovframe-scaffold-mcp access --project . --baseline-path .egovframe/baseline/access.json --fail-on "new>0"
 ```
 
 | 명령 | 하는 일 | `--fail-on` 지표 |
@@ -155,7 +163,7 @@ export EGOVFRAME_OFFLINE_BUNDLE=/opt/egov-bundle    # 폐쇄망 PC (cmd: setx EG
 
 모든 결과는 Markdown(사람용)과 JSON(`--json`, 구조화 출력)으로 받을 수 있어 감리 양식에 옮기거나 대시보드에 넣을 수 있습니다.
 
-## 도구 목록 (39종)
+## 도구 목록 (46종)
 
 파라미터와 동작 상세는 [docs/tools.md](docs/tools.md) 에 있습니다.
 
@@ -163,16 +171,19 @@ export EGOVFRAME_OFFLINE_BUNDLE=/opt/egov-bundle    # 폐쇄망 PC (cmd: setx EG
 |---|---|
 | 생성·조립 | `create_egovframe_project` · `list_egovframe_templates` · `apply_egovframe_recipe` · `list_egovframe_recipes` · `add_egovframe_components` · `remove_egovframe_components` · `add_ai_components` · `generate_egovframe_crud` · `generate_egovframe_config` |
 | 카탈로그·문서 | `list_egovframe_components` · `search_egovframe_components` · `explain_egovframe_component` · `get_egovframe_guide` · `search_egovframe_docs` · `sync_egovframe_catalog` · `sync_egovframe_templates` |
-| 빌드·진단 | `build_egovframe_project` · `test_egovframe_project` · `validate_egovframe_project` · `diagnose_egovframe_project` · `diagnose_egovframe_network` · `generate_agents_md` |
+| 빌드·진단 | `build_egovframe_project` · `test_egovframe_project` · `validate_egovframe_project` · `diagnose_egovframe_project` · `map_egovframe_project` · `diagnose_egovframe_network` · `generate_agents_md` |
 | 5.x 전환·유지 | `migrate_egovframe_project` · `rehearse_egovframe_migration` · `reassemble_egovframe_components` · `upgrade_egovframe_project` |
+| 기관 단위 | `summarize_egovframe_portfolio` |
 | 납품 점검 | `check_egovframe_dependencies` · `generate_egovframe_sbom` · `check_egovframe_sbom` · `fix_egovframe_dependencies` · `check_egovframe_secure_coding` · `fix_egovframe_secure_coding` · `generate_egovframe_report` · `prepare_egovframe_delivery` |
-| 배포·CI·폐쇄망 | `verify_egovframe_startup` · `prepare_egovframe_database` · `generate_egovframe_deploy` · `generate_egovframe_ci` · `prepare_egovframe_offline_bundle` |
+| 개인정보·접근 통제 | `check_egovframe_privacy` · `check_egovframe_access` |
+| 기관 기준 | `list_egovframe_rules` |
+| 배포·CI·폐쇄망 | `verify_egovframe_startup` · `check_egovframe_operations` · `prepare_egovframe_database` · `externalize_egovframe_config` · `generate_egovframe_deploy` · `generate_egovframe_ci` · `prepare_egovframe_offline_bundle` |
 
 MCP 리소스(`egovframe://catalog/...`)로 카탈로그를 도구 호출 없이 읽을 수 있고, 프롬프트 `scaffold_board_login`·`scaffold_ai_chatbot`·`scaffold_portal`·`maintain_existing` 이 자주 쓰는 흐름을 안내합니다. 모든 도구에 `readOnlyHint`·`destructiveHint` 등 annotations 가 있어 클라이언트가 위험한 도구를 구분합니다.
 
 ## 지원 범위와 제약
 
-- 공식 자산에 고정됩니다: 공통컴포넌트 v5.0.7, Initializr 템플릿 22종(commit·sha256 고정), RTE 5.0.2 규칙. 표준프레임워크 5.1.0 은 GitHub 태그 없이 저장소에만 배포된 상태라(2026-10) parent 5.1.0 프로젝트의 의존성 판정과 `target="5.1.0"` 갱신만 지원하고, 그 근거는 저장소 sources jar 비교입니다(기본 목표는 5.0.2). 최신 main 의 변화는 `sync_egovframe_catalog`·`sync_egovframe_templates` 로 확인한 뒤 릴리스에서 반영합니다.
+- 공식 자산에 고정됩니다: 공통컴포넌트 v5.0.7, Initializr 템플릿 23종 중 zip 13종(commit·sha256 고정 — v1.26.3 에서 2026-12-01 의 새 저장소 이력으로 재고정, 내용은 5.1.0), 저장소 템플릿 10종(v1.26.2 부터 커밋 고정 — 2026-11-27 의 5.1.0 갱신 커밋, 최신은 `ref="main"`), RTE 5.0.2 규칙. 지금 만드는 프로젝트는 표준프레임워크 5.1.0 이고(응답에 고정 커밋·버전 표시), `rteVersion` 으로 5.0.x 를 고르면 저장소 템플릿은 5.1.0 갱신 전의 고정 커밋을 받습니다(zip 템플릿은 5.1.0 판만 있음). 5.1.0 은 공식 템플릿·Initializr 가 이미 쓰지만 실행환경 저장소에 Final 태그가 아직 없어, 갱신 규칙의 근거는 저장소 sources jar·`v5.1.0-Beta-2` 태그 비교(v1.28)이고 권장 갱신 목표는 5.0.2 입니다. 5.1.0 은 같은 버전 번호로 다시 배포된 적이 있어, 먼저 받아 둔 PC 의 로컬 Maven 저장소 사본이 옛 내용이면 `check_egovframe_dependencies` 가 알려 줍니다. 최신 main 의 변화는 `sync_egovframe_catalog`·`sync_egovframe_templates` 로 확인한 뒤 릴리스에서 반영합니다.
 - 기존 `pom.xml`·`web.xml` 의 구조적 병합은 하지 않습니다(프로젝트별 설정 보호). 좌표 탐지와 마커 구간 삽입까지만 합니다.
 - 빌드·테스트·리허설·SBOM(Maven 플러그인)은 로컬의 JDK 와 Maven/Gradle(또는 래퍼)을 씁니다.
 - 5.x 전환 적용은 정적 텍스트 치환입니다. 리플렉션·문자열로 만든 클래스명, 프로젝트 밖 라이브러리 안의 `javax` 는 수동 항목으로 남습니다. 자바 패키지 디렉터리 이동은 하지 않습니다.
@@ -181,18 +192,18 @@ MCP 리소스(`egovframe://catalog/...`)로 카탈로그를 도구 호출 없이
 
 ## 버전 정책
 
-1.0.0 부터 [SemVer 2.0](https://semver.org/lang/ko/) 을 따릅니다. **공개 API** 는 도구 이름과 입력 파라미터, 구조화 출력 18종의 필드, CLI 명령과 종료 코드, 환경 변수 `EGOVFRAME_*` 6종, 지원 Node 버전입니다. 이것을 지우거나 호환되지 않게 바꾸면 MAJOR, 더하면 MINOR, 버그 수정·데이터 갱신·문구는 PATCH 입니다. Markdown 응답 문구와 카탈로그 데이터의 내용은 공개 API 가 아니라 PATCH 에서도 바뀔 수 있습니다. 폐기할 파라미터는 옛 이름을 경고와 함께 계속 받다가 다음 MAJOR 에서만 지웁니다(현재: `check_egovframe_secure_coding` 의 `top` → `topN`, 2.0.0 제거). 계약 테스트가 매 릴리스에서 변경 등급과 버전 증가 폭을 맞춰 봅니다. 자세한 기준은 [docs/versioning.md](docs/versioning.md) 입니다.
+1.0.0 부터 [SemVer 2.0](https://semver.org/lang/ko/) 을 따릅니다. **공개 API** 는 도구 이름과 입력 파라미터, 구조화 출력 25종의 필드, CLI 명령과 종료 코드, 환경 변수 `EGOVFRAME_*` 7종, 지원 Node 버전입니다. 이것을 지우거나 호환되지 않게 바꾸면 MAJOR, 더하면 MINOR, 버그 수정·데이터 갱신·문구는 PATCH 입니다. Markdown 응답 문구와 카탈로그 데이터의 내용은 공개 API 가 아니라 PATCH 에서도 바뀔 수 있습니다. 폐기할 파라미터는 옛 이름을 경고와 함께 계속 받다가 다음 MAJOR 에서만 지웁니다(현재: `check_egovframe_secure_coding` 의 `top` → `topN`, 2.0.0 제거). 계약 테스트가 매 릴리스에서 변경 등급과 버전 증가 폭을 맞춰 봅니다. 자세한 기준은 [docs/versioning.md](docs/versioning.md) 입니다.
 
 ## 문서
 
 | 문서 | 내용 |
 |---|---|
-| [docs/tools.md](docs/tools.md) | 도구 39종 파라미터·동작·예시, MCP 리소스·프롬프트 |
+| [docs/tools.md](docs/tools.md) | 도구 46종 파라미터·동작·예시, MCP 리소스·프롬프트 |
 | [docs/versioning.md](docs/versioning.md) | 버전 정책, 공개 API 범위, 폐기 절차 |
 | [CHANGELOG.md](CHANGELOG.md) | 버전별 변경 이력 |
 | [docs/development.md](docs/development.md) | 로컬 개발, 검증 체계, 릴리스 절차, 브랜치 보호 (기여자용) |
 | [docs/planning.md](docs/planning.md) | 버전별 기획 원문·결과·선행 조사 기록(저장소 문서, npm 패키지에는 넣지 않음) |
-| 설계 노트 | [응답 영문화·진행 알림](docs/design-i18n.md) · [납품 패키지](docs/design-delivery.md) · [전환](docs/design-migration.md) · [의존성 점검](docs/design-dependency-check.md) · [평가서](docs/design-assessment-report.md) · [보안약점](docs/design-secure-coding.md) · [배포](docs/design-deploy.md) · [멀티 모듈·MSA](docs/design-workspace.md) · [CLI·CI](docs/design-cli.md) · [오프라인 번들](docs/design-offline-bundle.md) · [AI 컴포넌트](docs/design-ai-components.md) · [CRUD](docs/design-crud-generation.md) · [설정 생성](docs/design-config-generation.md) · [템플릿 조달](docs/design-initializr-zip-templates.md) · [카탈로그 동기화](docs/design-catalog-sync.md) · [components 파라미터](docs/design-components-parameter.md) |
+| 설계 노트(저장소 문서 — v1.24 부터 npm 패키지에는 넣지 않음) | [응답 영문화·진행 알림](docs/design-i18n.md) · [납품 패키지](docs/design-delivery.md) · [전환](docs/design-migration.md) · [의존성 점검](docs/design-dependency-check.md) · [평가서](docs/design-assessment-report.md) · [보안약점](docs/design-secure-coding.md) · [배포](docs/design-deploy.md) · [멀티 모듈·MSA](docs/design-workspace.md) · [CLI·CI](docs/design-cli.md) · [오프라인 번들](docs/design-offline-bundle.md) · [AI 컴포넌트](docs/design-ai-components.md) · [CRUD](docs/design-crud-generation.md) · [설정 생성](docs/design-config-generation.md) · [템플릿 조달](docs/design-initializr-zip-templates.md) · [카탈로그 동기화](docs/design-catalog-sync.md) · [components 파라미터](docs/design-components-parameter.md) |
 
 ## 기여
 

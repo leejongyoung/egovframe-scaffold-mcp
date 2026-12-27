@@ -136,6 +136,8 @@ jobs:
           echo "c31518ddd122663b3f3aa874cfe8178cb0988de944f29c74a0b9260920d115d3  /tmp/kubeconform.tgz" | sha256sum -c -
           tar xzf /tmp/kubeconform.tgz -C /tmp kubeconform
           HADOLINT=/tmp/hadolint KUBECONFORM=/tmp/kubeconform npm run test:deploy-live
+      - name: Observability export (OpenTelemetry agent and collector with compose — traces, metrics and logs reach the collector, startup overhead)
+        run: HADOLINT=/tmp/hadolint KUBECONFORM=/tmp/kubeconform npm run test:observability-live
       - name: Multi-module and MSA templates (workspace, per-module checks, multi-service compose with Config, Eureka, Gateway, EgovBoard)
         run: HADOLINT=/tmp/hadolint KUBECONFORM=/tmp/kubeconform npm run test:workspace-live
       - name: Delivery package (official web template, manifest verify, diff against previous, offline bundle OSV)
@@ -153,6 +155,34 @@ jobs:
         run: npm run test:dependencies-live
       - name: Start official templates for real (7 templates on embedded HSQL, broken copies classified)
         run: npm run test:startup-live
+      - name: Externalize configuration secrets (portal-site placeholders and crypto key file, started with the original values as env, corpus counts)
+        run: npm run test:externalize-live
+      - name: Project structure map on the full official common components (tables, URLs, impact, unresolved rate, v4.3.2 comparison)
+        run: npm run test:project-map-live
+      - name: Operations readiness check (6 official templates against measured defaults, portal-site with suggestions applied still starts)
+        run: npm run test:operations-live
+      - name: Portfolio of 8 projects (6 official templates and the 3.10.0 / 4.3.2 corpus, same rows from project, delivery package and CI artifact inputs)
+        run: npm run test:portfolio-live
+      - name: eGovFrame 5.1.0 stage 2 (boot-web and simple-backend on 5.1.0 start, JUnit 6 MediaType fix, security starter 401 / regex matcher startup failure / url matcher 200, common components AuthenticInterceptor)
+        run: npm run test:rte51-live
+      - name: Mapper/DAO consistency (common components v5.0.7 = 10 missing statements, main = 4, official templates cross-checked, under 3 s)
+        run: npm run test:mapper-check-live
+      - name: AI assembly on the 5.1.0 AI modules (boot-web 5.1.0, both stacks build and start against PGVector and an OpenAI-compatible stub, RRN masked in the index, injection blocked, remove restores)
+        run: npm run test:ai-rte-live
+      - name: Hybrid AI assembly (vector + pg_trgm lexical ranking fused by RRF on both stacks, generated HWP/HWPX/PDF samples, extraction budgets, compose with PGVector)
+        run: npm run test:ai-hybrid-live
+      - name: Personal data flow and safeguards (common components v5.0.7 - RRN stored in plain text flagged, user passwords pass, six official templates)
+        run: npm run test:privacy-live
+      - name: Organisation rule packs (sample pack on the six official templates - pack findings carry their source, bundled results unchanged, portfolio shows the pack)
+        run: npm run test:rule-packs-live
+      - name: Access control check (common components v5.0.6 vs v5.0.7 - handlers upstream hardened are reported before the fix and not after, six official templates)
+        run: npm run test:access-live
+      - name: Screen-query-DB consistency (common components v5.0.6 vs v5.0.7 - list/count pairs and maxlength inputs upstream fixed are reported before and not after, six official templates)
+        run: npm run test:consistency-live
+      - name: Check baselines (common components v5.0.6 results as baseline for v5.0.7 - new and resolved counts match an independent set difference, line shifts keep fingerprints, generated gate commands fail only on a new handler)
+        run: npm run test:baseline-live
+      - name: Before/after comparison (reassemble common components v5.0.6 to v5.0.7 - preview on a copy matches an independent fingerprint set difference inside the reassembly scope, user-modified files stay, applied result equals the preview)
+        run: npm run test:compare-live
       - name: Prepare and load the common-component DB (MySQL 8.4 and PostgreSQL 16 in Docker, Korean round trip, upstream #1386/#1387)
         run: npm run test:database-live
       - name: Fix vulnerable dependencies (official templates 0 fixes, msa-common-components advisories halved, compile)

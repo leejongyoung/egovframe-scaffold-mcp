@@ -3,6 +3,8 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import * as os from "node:os";
 import { MANIFEST_FILE, readManifest } from "./manifest.js";
+import { checkMappers, type MapperCheckResult } from "./mapper-check.js";
+import { checkConsistency, type ConsistencyResult } from "./consistency.js";
 
 /* ------------------------------------------------------------------ */
 /* 프로젝트 검증 (v0.5.0)                                               */
@@ -18,6 +20,10 @@ export interface ValidateResult {
   /** AI 컴포넌트 실행 전제 진단 (경고와 별도 — ok 판정에 영향 없음) */
   aiChecks: { componentId: string; file: string; exists: boolean; note: string }[];
   warnings: string[];
+  /** v1.19: 매퍼·DAO 정합성(없는 문장·DB 별 차이·XML 안 참조). ok(조립 무결성)에는 넣지 않는다 — 공식 템플릿 자체의 결함으로 조립 검증이 실패하지 않게. 게이트는 CLI mapperErrors 등으로 */
+  mapper?: MapperCheckResult;
+  /** v1.25: 화면–쿼리–DB 정합성(목록·건수 조건, 입력 길이). mapper 처럼 ok 에는 넣지 않는다 */
+  consistency?: ConsistencyResult;
 }
 
 /** \${user.home}·\${ENV:default} 플레이스홀더를 해석한다 (AI 설정 진단용) */
@@ -55,7 +61,7 @@ export function collectAiChecks(projectDir: string, componentId: string): Valida
 }
 
 /** 조립된 프로젝트의 무결성을 진단한다 (파일 존재·DbType↔DDL 일치). */
-export async function validateProject(opts: { projectDir: string }): Promise<ValidateResult> {
+export async function validateProject(opts: { projectDir: string; /** v1.19: 매퍼·DAO 정합성 검사(기본 true) */ mapper?: boolean; /** v1.25: 화면–쿼리–DB 정합성 검사(기본 true) */ consistency?: boolean; maxIssues?: number; /** v1.26: 이 도구의 이전 결과(format=json) — mapper·consistency 의 새 항목만 isNew */ baselinePath?: string }): Promise<ValidateResult> {
   const projectDir = path.resolve(opts.projectDir);
   if (!fs.existsSync(projectDir) || !fs.statSync(projectDir).isDirectory())
     throw new Error(`프로젝트 디렉터리가 없습니다: ${projectDir}`);
@@ -98,5 +104,7 @@ export async function validateProject(opts: { projectDir: string }): Promise<Val
       warnings.push(`Globals.DbType='${dbType}'인데 복사된 DB 스크립트(${dbScriptDirs.join(", ")})와 일치하지 않습니다`);
   }
 
-  return { projectDir, ok: warnings.length === 0, manifestFound: manifest !== null, components, dbType, dbScriptDirs, aiChecks, warnings };
+  const mapper = opts.mapper === false ? undefined : checkMappers({ projectDir, maxIssues: opts.maxIssues ?? 200, baselinePath: opts.baselinePath });
+  const consistency = opts.consistency === false ? undefined : checkConsistency({ projectDir, maxIssues: opts.maxIssues ?? 200, baselinePath: opts.baselinePath });
+  return { projectDir, ok: warnings.length === 0, manifestFound: manifest !== null, components, dbType: dbType ?? mapper?.dbType ?? null, dbScriptDirs, aiChecks, warnings, ...(mapper ? { mapper } : {}), ...(consistency ? { consistency } : {}) };
 }

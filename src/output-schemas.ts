@@ -5,6 +5,9 @@ import { z } from "zod";
 
 const loose = <T extends z.ZodRawShape>(shape: T) => z.object(shape).passthrough();
 
+// v1.23: 적용한 기관 규칙 팩(있을 때만)
+const RulePackInfoSchema = loose({ name: z.string(), version: z.string(), sha256: z.string(), sections: z.array(z.enum(["secureCoding", "operations", "dependencies", "privacy", "access"])) });
+const rulePacksField = z.array(RulePackInfoSchema).optional();
 export const DiagnoseOutput = loose({
   projectDir: z.string(),
   isEgovProject: z.boolean(),
@@ -17,7 +20,13 @@ export const DiagnoseOutput = loose({
   issues: z.array(z.string()),
   suggestions: z.array(z.string()),
   dbScripts: loose({ componentScripts: z.number().int(), prepared: z.array(z.string()), compose: z.boolean() }),
+  /** v1.14: 지도 요약(도구 응답에서만) */
+  projectMap: loose({ tables: z.number().int(), urls: z.number().int(), views: z.number().int(), orphanMappers: z.number().int(), unresolvedRate: z.number(), durationMs: z.number().int() }).optional(),
 });
+
+// v1.26: 점검 기준선(baselinePath 를 줬을 때만)
+const BaselineField = loose({ path: z.string(), findings: z.number().int(), resolved: z.number().int() }).optional();
+const NewCount = z.number().int().nullable().optional();
 
 export const ValidateOutput = loose({
   projectDir: z.string(),
@@ -28,6 +37,25 @@ export const ValidateOutput = loose({
   dbScriptDirs: z.array(z.string()),
   aiChecks: z.array(loose({ componentId: z.string(), file: z.string(), exists: z.boolean(), note: z.string() })),
   warnings: z.array(z.string()),
+  // v1.19: 매퍼·DAO 정합성
+  // v1.25: 화면–쿼리–DB 정합성
+  consistency: loose({
+    durationMs: z.number().int(),
+    summary: loose({ mapperFiles: z.number().int(), countPairs: z.number().int(), pairsCompared: z.number().int(), sizedFields: z.number().int(), maxlengthInputs: z.number().int(), columnsWithLength: z.number().int(), fieldsLinked: z.number().int(), errors: z.number().int(), warnings: z.number().int(), byKind: z.record(z.string(), z.number().int()), new: NewCount }),
+    baseline: BaselineField,
+    issues: z.array(loose({ kind: z.enum(["count-condition-mismatch", "length-exceeds-column", "maxlength-exceeds-size"]), severity: z.enum(["error", "warning"]), file: z.string(), line: z.number().int(), subject: z.string(), message: z.string(), fix: z.string(), variants: z.number().int().optional(), fingerprint: z.string().optional(), isNew: z.boolean().optional() })),
+    truncated: z.boolean(),
+    notes: z.array(z.string()),
+  }).optional(),
+  mapper: loose({
+    dbType: z.string().nullable(),
+    counts: loose({ mapperFiles: z.number().int(), namespaces: z.number().int(), statements: z.number().int(), stringCalls: z.number().int(), interfaceMethods: z.number().int(), dynamicCalls: z.number().int() }),
+    summary: loose({ errors: z.number().int(), warnings: z.number().int(), missing: z.number().int(), dynamicMatched: z.number().int(), variantGaps: z.number().int(), byKind: z.record(z.string(), z.number().int()), new: NewCount }),
+    baseline: BaselineField,
+    truncated: z.boolean().optional(),
+    issues: z.array(loose({ kind: z.string(), severity: z.enum(["error", "warning"]), file: z.string(), line: z.number().int(), ref: z.string(), message: z.string(), candidates: z.array(z.string()).optional(), fingerprint: z.string().optional(), isNew: z.boolean().optional() })),
+    notes: z.array(z.string()),
+  }).optional(),
 });
 
 const MigrationItem = loose({
@@ -73,6 +101,8 @@ export const MigrateOutput = loose({
 const DependencyStatus = z.enum(["ok", "outdated", "managed", "legacy", "replace", "vendor", "unknown", "unversioned"]);
 const DependencyBasis = z.enum(["parent", "family", "boot-bom", "rte-transitive", "migration-rules"]);
 export const DependenciesOutput = loose({
+  rulePacks: rulePacksField,
+  localRepository: loose({ dir: z.string(), checked: z.number().int(), stale: z.array(loose({ groupId: z.string(), artifactId: z.string(), version: z.string(), path: z.string(), expectedSha256: z.string(), actualSha256: z.string() })) }).optional(),
   projectDir: z.string(),
   buildSystem: z.enum(["maven", "gradle", "unknown"]),
   offline: z.boolean(),
@@ -178,6 +208,7 @@ const GradeResult = loose({
   caveats: z.array(z.string()),
 });
 export const AssessmentOutput = loose({
+  rulePacks: rulePacksField,
   projectDir: z.string(),
   generatedAt: z.string(),
   tool: loose({ name: z.string(), version: z.string(), rulesTag: z.string(), rulesSurveyedAt: z.string(), baselineSurveyedAt: z.string(), targetRuntime: z.string() }),
@@ -204,7 +235,14 @@ export const AssessmentOutput = loose({
   security: loose({ ok: z.number().int(), missing: z.number().int(), na: z.number().int(), checks: z.array(loose({ id: z.string(), title: z.string(), status: z.enum(["ok", "missing", "n/a"]), evidence: z.array(loose({ file: z.string(), line: z.number().int(), text: z.string() })), hint: z.string() })) }),
   sbom: loose({ present: z.boolean(), path: z.string(), components: z.number().int().optional(), specVersion: z.string().optional(), timestamp: z.string().optional(), vulnerabilities: z.number().int().optional(), minimum: loose({ verdict: z.enum(["ready", "needs-work"]), missing: z.array(z.string()) }).optional(), vex: loose({ path: z.string(), present: z.boolean(), timestamp: z.string().optional(), vulnerabilities: z.number().int().optional(), states: z.record(z.string(), z.number().int()).optional() }).optional(), note: z.string() }),
   grades: loose({ migration: GradeResult, supplyChain: GradeResult }),
-  rehearsal: loose({ at: z.string(), afterAutomation: z.number().int().nullable(), afterPomAlignment: z.number().int().nullable(), projectUnchanged: z.boolean(), origin: z.string().nullable() }).optional(),
+  operations: loose({ grade: z.string(), total: z.number().int(), high: z.number().int(), medium: z.number().int(), low: z.number().int(), fail: z.number().int(), pass: z.number().int(), na: z.number().int(), failed: z.array(loose({ rule: z.string(), title: z.string(), severity: z.string(), findings: z.number().int() })), error: z.string().optional() }).optional(),
+  // v1.24: 접근 통제 건수
+  access: loose({ handlers: z.number().int(), writes: z.number().int(), writesWithoutCheck: z.number().int(), global: z.string(), high: z.number().int(), medium: z.number().int(), low: z.number().int(), error: z.string().optional() }).optional(),
+  privacy: loose({ tables: z.number().int(), columns: z.number().int(), uniqueIdTables: z.number().int(), high: z.number().int(), medium: z.number().int(), error: z.string().optional() }).optional(),
+  // v1.25: 화면–쿼리–DB 정합성 건수
+  consistency: loose({ errors: z.number().int(), warnings: z.number().int(), countPairs: z.number().int(), byKind: z.record(z.string(), z.number().int()), error: z.string().optional() }).optional(),
+  mapper: loose({ errors: z.number().int(), warnings: z.number().int(), missing: z.number().int(), variantGaps: z.number().int(), namespaces: z.number().int(), statements: z.number().int(), byKind: z.record(z.string(), z.number().int()), error: z.string().optional() }).optional(),
+  rehearsal: loose({ at: z.string(), afterAutomation: z.number().int().nullable(), afterPomAlignment: z.number().int().nullable(), projectUnchanged: z.boolean(), origin: z.string().nullable(), reapply: loose({ reapplied: z.number().int(), absorbed: z.number().int(), conflicts: z.number().int() }).optional(), checks: loose({ before: z.number().int(), after: z.number().int(), resolved: z.number().int(), new: z.number().int(), resolvedHigh: z.number().int(), newHigh: z.number().int() }).optional() }).optional(),
   notes: z.array(z.string()),
 });
 export const ReportOutput = loose({
@@ -220,8 +258,18 @@ export const ReportOutput = loose({
 });
 
 // v0.38: reassemble_egovframe_components
+// v1.29: 조치 전후 비교(리허설 checks · 재조립 impact)
+const CheckItemSchema = loose({ fingerprint: z.string(), rule: z.string(), severity: z.enum(["high", "medium", "low"]), file: z.string(), line: z.number().int() });
+const CheckDeltaSchema = loose({
+  check: z.enum(["secure", "access", "privacy", "operations", "consistency"]), before: z.number().int(), after: z.number().int(), resolved: z.number().int(), new: z.number().int(), resolvedHigh: z.number().int(), newHigh: z.number().int(),
+  resolvedItems: z.array(CheckItemSchema), newItems: z.array(CheckItemSchema), unresolved: z.record(z.string(), z.number().int()).optional(), error: z.string().optional(),
+});
+const CheckComparisonShape = { durationMs: z.number(), checks: z.array(CheckDeltaSchema), totals: loose({ before: z.number().int(), after: z.number().int(), resolved: z.number().int(), new: z.number().int(), resolvedHigh: z.number().int(), newHigh: z.number().int() }) };
+const CheckComparisonSchema = loose(CheckComparisonShape);
+const ImpactSchema = loose({ ...CheckComparisonShape, mode: z.enum(["preview", "applied"]), scopeFiles: z.number().int() });
 const ReassembleStateEnum = z.enum(["identical", "unchanged", "user-modified", "unverified", "new", "removed-unchanged", "removed-modified", "user-added"]);
 export const ReassembleOutput = loose({
+  impact: ImpactSchema.optional(),
   projectDir: z.string(),
   dryRun: z.boolean(),
   target: loose({ tag: z.string(), commit: z.string().nullable() }),
@@ -237,6 +285,7 @@ export const ReassembleOutput = loose({
   backupDir: z.string().optional(),
   planPath: z.string().optional(),
   verify: loose({ ran: z.boolean(), success: z.boolean().nullable(), command: z.string().optional(), durationMs: z.number().optional(), errors: z.number().int(), inReassembled: z.number().int(), reason: z.string().optional() }).optional(),
+  reapply: loose({ reapplied: z.number().int(), absorbed: z.number().int(), conflicts: z.number().int(), binary: z.number().int(), errors: z.number().int(), reverted: z.number().int(), entries: z.array(loose({ path: z.string(), componentId: z.string(), status: z.enum(["clean", "absorbed", "conflict", "binary", "error"]), conflicts: z.number().int(), reverted: z.boolean().optional(), errors: z.number().int().optional() })) }).optional(),
   notes: z.array(z.string()),
 });
 
@@ -251,13 +300,14 @@ const ErrorAnalysisSchema = loose({
 });
 const RehearsalPhaseSchema = loose({ ran: z.boolean(), success: z.boolean().nullable(), command: z.string().optional(), durationMs: z.number().optional(), timedOut: z.boolean().optional(), analysis: ErrorAnalysisSchema.optional(), reason: z.string().optional(), failureKind: z.enum(["compile", "test", "repository-unavailable", "timeout", "other"]).optional(), failureHint: z.string().optional(), attempts: z.number().int().optional() });
 export const RehearseOutput = loose({
+  checks: CheckComparisonSchema.optional(),
   projectDir: z.string(),
   buildTool: z.enum(["maven", "gradle"]).nullable(),
   startedAt: z.string(),
   workspace: loose({ path: z.string().nullable(), kept: z.boolean(), files: z.number().int(), bytes: z.number().int(), copyMs: z.number() }),
   original: loose({ files: z.number().int(), bytes: z.number().int(), sha256: z.string(), unchanged: z.boolean() }),
   steps: z.array(loose({ step: z.enum(["reassemble", "migrate", "verify", "align-pom"]), ran: z.boolean(), ok: z.boolean(), durationMs: z.number(), summary: z.string(), error: z.string().optional() })),
-  reassemble: loose({ origin: z.string().nullable(), components: z.number().int(), actions: z.record(z.string(), z.number().int()), worklist: z.number().int() }).optional(),
+  reassemble: loose({ origin: z.string().nullable(), components: z.number().int(), actions: z.record(z.string(), z.number().int()), worklist: z.number().int(), reapply: loose({ reapplied: z.number().int(), absorbed: z.number().int(), conflicts: z.number().int(), binary: z.number().int(), reverted: z.number().int() }).optional() }).optional(),
   migrate: loose({ applied: loose({ items: z.number().int(), edits: z.number().int(), files: z.number().int() }), manualRemaining: z.number().int(), byKind: z.record(z.string(), z.number().int()) }).optional(),
   afterAutomation: RehearsalPhaseSchema.optional(),
   afterPomAlignment: RehearsalPhaseSchema.extend({ reference: z.string().optional(), parent: z.string().nullable().optional(), added: z.array(z.string()).optional(), versionsChanged: z.array(z.string()).optional(), scopesChanged: z.array(z.string()).optional(), propertiesSet: z.array(z.string()).optional(), propertiesRemoved: z.array(z.string()).optional(), patch: z.string().optional() }).optional(),
@@ -271,7 +321,7 @@ export const OfflineBundleOutput = loose({
   outputDir: z.string(),
   dryRun: z.boolean(),
   written: z.boolean(),
-  items: z.array(loose({ kind: z.enum(["osv", "components", "template", "origin"]), id: z.string(), url: z.string(), path: z.string(), bytes: z.number().int().nullable(), sha256: z.string().nullable(), verified: z.boolean().nullable(), note: z.string().optional() })),
+  items: z.array(loose({ kind: z.enum(["osv", "components", "template", "origin", "otel"]), id: z.string(), url: z.string(), path: z.string(), bytes: z.number().int().nullable(), sha256: z.string().nullable(), verified: z.boolean().nullable(), note: z.string().optional() })),
   origin: loose({ repository: z.string(), tags: z.number().int(), bytes: z.number().int(), path: z.string() }).optional(),
   totalBytes: z.number().int(),
   manifestPath: z.string().optional(),
@@ -368,6 +418,7 @@ export const StartupOutput = loose({
 // v0.44: check_egovframe_secure_coding
 const SecureSeverity = z.enum(["high", "medium", "low"]);
 export const SecureCodingOutput = loose({
+  rulePacks: rulePacksField,
   projectDir: z.string(),
   rulesVersion: loose({ surveyedAt: z.string(), rules: z.number().int(), source: z.string() }),
   filesScanned: z.number().int(),
@@ -395,6 +446,8 @@ export const DeployOutput = loose({
   profile: loose({
     appName: z.string(), version: z.string(), buildTool: z.enum(["maven", "gradle"]), wrapper: z.boolean(), packaging: z.enum(["war", "jar"]), runtime: z.enum(["tomcat", "boot"]),
     web: z.boolean(), actuator: z.boolean(), tomcat: z.enum(["10.1", "11.0"]), port: z.number().int(), contextPath: z.string(), liveness: z.string(), readiness: z.string(),
+    // v1.22: add_ai_components(base="rte-ai") 조립물이 있을 때
+    ai: loose({ stack: z.enum(["spring-ai", "langchain4j"]), search: z.enum(["dense", "hybrid"]) }).optional(),
     db: loose({ type: z.string(), inject: z.enum(["env", "file", "none"]), file: z.string(), url: z.string().nullable(), user: z.string().nullable(), host: z.string().nullable(), port: z.number().int().nullable(), database: z.string().nullable(), service: z.enum(["container", "external"]), initScripts: z.array(z.string()) }).nullable(),
   }).optional(),
   dryRun: z.boolean(),
@@ -407,7 +460,7 @@ export const DeployOutput = loose({
 });
 
 // v1.1: prepare_egovframe_delivery (만들기·verify 두 모양을 한 스키마로 — mode 로 구분)
-const DeliveryItemSchema = loose({ id: z.enum(["assessment", "dependencies", "sbom", "sbom-check", "secure-coding", "deploy", "build"]), label: z.string(), status: z.enum(["ok", "failed", "skipped"]), durationMs: z.number().int(), files: z.array(z.string()), summary: z.record(z.string(), z.unknown()), error: z.string().optional() });
+const DeliveryItemSchema = loose({ id: z.enum(["assessment", "dependencies", "sbom", "sbom-check", "secure-coding", "deploy", "map", "privacy", "access", "build"]), label: z.string(), status: z.enum(["ok", "failed", "skipped"]), durationMs: z.number().int(), files: z.array(z.string()), summary: z.record(z.string(), z.unknown()), error: z.string().optional() });
 export const DeliveryOutput = loose({
   mode: z.enum(["prepare", "verify"]),
   projectDir: z.string().optional(),
@@ -426,6 +479,120 @@ export const DeliveryOutput = loose({
   notes: z.array(z.string()),
 });
 
+// v1.13: externalize_egovframe_config
+export const ExternalizeOutput = loose({
+  projectDir: z.string(),
+  dryRun: z.boolean(),
+  mode: z.enum(["auto", "env", "crypto"]),
+  runtime: z.enum(["boot", "tomcat", "unknown"]),
+  findings: z.array(loose({ file: z.string(), line: z.number().int(), key: z.string(), kind: z.enum(["db-password", "crypto-key", "file-crypto-key", "secret"]), format: z.enum(["properties", "yaml", "xml"]), masked: z.string(), action: z.enum(["env", "crypto-path", "manual", "encrypted"]), envName: z.string().optional(), reason: z.string().optional(), directReaders: z.array(z.string()) })),
+  summary: loose({ found: z.number().int(), env: z.number().int(), cryptoPath: z.number().int(), encrypted: z.number().int(), manual: z.number().int(), files: z.number().int() }),
+  files: z.array(loose({ path: z.string(), changes: z.array(loose({ line: z.number().int(), before: z.string(), after: z.string() })) })),
+  env: z.array(loose({ name: z.string(), keys: z.array(z.string()), example: z.string() })),
+  generated: z.array(z.string()),
+  deployUpdated: z.array(z.string()),
+  manual: z.array(loose({ file: z.string(), line: z.number().int(), key: z.string(), reason: z.string() })),
+  secureCoding: loose({ rule: z.string(), before: z.number().int(), after: z.number().int().nullable() }),
+  verify: loose({ ran: z.boolean(), success: z.boolean().nullable(), cause: StartupOutput.shape.cause, durationMs: z.number().int(), env: z.array(z.string()) }).optional(),
+  rolledBack: z.boolean().optional(),
+  backupDir: z.string().optional(),
+  planPath: z.string().optional(),
+  notes: z.array(z.string()),
+});
+
+// v1.14: map_egovframe_project
+const MapNodeSchema = loose({ id: z.string(), type: z.enum(["table", "mapper", "class", "url", "view"]), name: z.string(), file: z.string().optional(), files: z.array(z.string()).optional(), role: z.enum(["controller", "service", "service-impl", "dao", "mapper-interface", "other"]).optional(), component: z.string().optional(), module: z.string().optional(), count: z.number().int().optional() });
+export const ProjectMapOutput = loose({
+  projectDir: z.string(),
+  generatedAt: z.string(),
+  durationMs: z.number().int(),
+  nodes: z.array(MapNodeSchema),
+  edges: z.array(loose({ from: z.string(), to: z.string(), kind: z.enum(["reads", "writes", "calls", "injects", "implements", "maps", "renders", "links"]), detail: z.string().optional() })),
+  statements: z.array(loose({ namespace: z.string(), id: z.string(), kind: z.enum(["select", "insert", "update", "delete"]), tables: z.array(z.string()), unresolved: z.number().int(), file: z.string(), line: z.number().int() })),
+  summary: loose({ files: loose({ java: z.number().int(), mapperXml: z.number().int(), views: z.number().int() }), tables: z.number().int(), mappers: z.number().int(), statements: z.number().int(), classes: z.record(z.string(), z.number().int()), urls: z.number().int(), views: z.number().int(), unresolvedStatements: z.number().int(), unresolvedViews: z.number().int(), orphanMappers: z.number().int(), orphanStatements: z.number().int(), controllersWithoutUrl: z.number().int(), unreferencedTables: z.number().int(), unresolvedRate: z.number(), modules: z.array(z.string()) }),
+  orphans: loose({ mappers: z.array(z.string()), statements: z.array(z.string()), controllersWithoutUrl: z.array(z.string()), unreferencedTables: z.array(z.string()) }),
+  componentTables: z.array(loose({ component: z.string(), tables: z.number().int(), referenced: z.number().int() })),
+  impact: loose({ start: MapNodeSchema, direction: z.enum(["upstream", "downstream", "both"]), nodes: z.array(loose({ node: MapNodeSchema, distance: z.number().int(), via: z.string() })), byType: z.record(z.string(), z.number().int()) }).optional(),
+  handover: loose({ screens: z.array(loose({ url: z.string(), method: z.string(), controller: z.string(), views: z.array(z.string()), component: z.string().optional() })), programs: z.array(loose({ controller: z.string(), services: z.array(z.string()), daos: z.array(z.string()), mappers: z.array(z.string()), component: z.string().optional() })), dbAccess: z.array(loose({ table: z.string(), C: z.array(z.string()), R: z.array(z.string()), U: z.array(z.string()), D: z.array(z.string()) })) }).optional(),
+  notes: z.array(z.string()),
+});
+
+// v1.21: check_egovframe_privacy
+const PGradeP = z.enum(["unique-id", "credential", "financial", "general"]);
+export const PrivacyOutput = loose({
+  rulePacks: rulePacksField,
+  projectDir: z.string(),
+  rulesVersion: loose({ surveyedAt: z.string(), items: z.number().int() }),
+  durationMs: z.number(),
+  columns: z.array(loose({ table: z.string(), column: z.string(), item: z.string(), label: z.string(), grade: PGradeP, source: z.enum(["ddl", "mapper"]), file: z.string(), line: z.number().int() })),
+  flows: z.array(loose({ table: z.string(), items: z.array(z.string()), grades: z.array(PGradeP), read: z.number().int(), write: z.number().int(), daos: z.array(z.string()), services: z.array(z.string()), controllers: z.array(z.string()), urls: z.array(z.string()), views: z.array(z.string()) })),
+  findings: z.array(loose({ kind: z.enum(["plaintext-storage", "screen-exposure", "log-exposure"]), severity: z.enum(["high", "medium"]), item: z.string(), label: z.string(), grade: PGradeP, file: z.string(), line: z.number().int(), code: z.string(), message: z.string(), evidence: z.string(), table: z.string().optional(), column: z.string().optional(), variants: z.number().int().optional(), fingerprint: z.string().optional(), isNew: z.boolean().optional() })),
+  summary: loose({ tables: z.number().int(), columns: z.number().int(), items: z.number().int(), byGrade: z.record(z.string(), z.number().int()), uniqueIdTables: z.number().int(), high: z.number().int(), medium: z.number().int(), suppressed: z.number().int(), ddlFiles: z.number().int(), mapperStatements: z.number().int(), new: NewCount }),
+  baseline: BaselineField,
+  ignoreFile: z.string().nullable(),
+  invalidIgnores: z.array(z.string()),
+  notes: z.array(z.string()),
+});
+
+// v1.15: check_egovframe_operations
+const OpsSev = z.enum(["high", "medium", "low"]);
+export const OperationsOutput = loose({
+  rulePacks: rulePacksField,
+  projectDir: z.string(),
+  rulesVersion: loose({ surveyedAt: z.string(), rules: z.number().int() }),
+  runtime: z.enum(["boot", "classic", "unknown"]),
+  configSet: loose({ properties: z.array(z.string()), profile: z.string().nullable(), excludedProfiles: z.array(z.string()) }),
+  filesScanned: z.number().int(),
+  findings: z.array(loose({ rule: z.string(), category: z.string(), severity: OpsSev, title: z.string(), file: z.string(), line: z.number().int(), code: z.string(), message: z.string(), fix: z.string(), basis: z.string(), suggestion: z.string().optional(), fingerprint: z.string().optional(), isNew: z.boolean().optional() })),
+  rules: z.array(loose({ rule: z.string(), category: z.string(), severity: OpsSev, title: z.string(), status: z.enum(["pass", "fail", "n/a"]), findings: z.number().int() })),
+  summary: loose({ total: z.number().int(), high: z.number().int(), medium: z.number().int(), low: z.number().int(), suppressed: z.number().int(), pass: z.number().int(), fail: z.number().int(), na: z.number().int(), new: NewCount }),
+  baseline: BaselineField,
+  grade: loose({ grade: z.enum(["A", "B", "C", "D"]), formula: z.string() }),
+  ignoreFile: z.string().nullable(),
+  invalidIgnores: z.array(z.string()),
+  notes: z.array(z.string()),
+});
+
+// v1.17: summarize_egovframe_portfolio
+const PGrade = z.string().nullable();
+// v1.24: check_egovframe_access
+const AccessLevelSchema = z.enum(["none", "login", "role", "owner"]);
+const AccessActionSchema = z.enum(["create", "update", "delete", "read", "other"]);
+export const AccessOutput = loose({
+  projectDir: z.string(),
+  rulesVersion: loose({ surveyedAt: z.string() }),
+  durationMs: z.number().int(),
+  global: loose({ kind: z.enum(["spring-security", "egov-security", "interceptor", "none"]), file: z.string().nullable(), protect: z.array(z.string()), exclude: z.array(z.string()), note: z.string() }),
+  handlers: z.array(loose({ file: z.string(), line: z.number().int(), controller: z.string(), method: z.string(), urls: z.array(z.string()), http: z.array(z.string()), action: AccessActionSchema, level: AccessLevelSchema, evidence: z.array(z.string()), globalLogin: z.boolean().nullable(), ownerData: z.boolean() })),
+  findings: z.array(loose({ kind: z.enum(["unprotected-write", "sibling-mismatch", "missing-ownership", "unprotected-detail"]), severity: z.enum(["high", "medium", "low"]), file: z.string(), line: z.number().int(), controller: z.string(), method: z.string(), url: z.string(), action: AccessActionSchema, level: AccessLevelSchema, message: z.string(), fix: z.string(), sibling: loose({ method: z.string(), level: AccessLevelSchema, line: z.number().int() }).optional(), fingerprint: z.string().optional(), isNew: z.boolean().optional() })),
+  summary: loose({ controllers: z.number().int(), handlers: z.number().int(), byLevel: z.record(z.string(), z.number().int()), byAction: z.record(z.string(), z.number().int()), writes: z.number().int(), writesWithoutCheck: z.number().int(), high: z.number().int(), medium: z.number().int(), low: z.number().int(), suppressed: z.number().int(), new: NewCount }),
+  baseline: BaselineField,
+  ignoreFile: z.string().nullable(),
+  invalidIgnores: z.array(z.string()),
+  rulePacks: rulePacksField,
+  notes: z.array(z.string()),
+});
+
+// v1.23: list_egovframe_rules
+export const RuleListOutput = loose({
+  rulePacks: z.array(RulePackInfoSchema),
+  summary: loose({ total: z.number().int(), bundled: z.number().int(), fromPacks: z.number().int(), disabled: z.number().int(), byTool: z.record(z.string(), z.number().int()) }),
+  rules: z.array(loose({ tool: z.enum(["secureCoding", "operations", "dependencies", "privacy", "access"]), id: z.string(), severity: z.string().nullable(), title: z.string(), source: z.string(), status: z.enum(["active", "disabled"]) })),
+  notes: z.array(z.string()),
+});
+
+export const PortfolioOutput = loose({
+  org: z.string().nullable(),
+  generatedAt: z.string(),
+  rows: z.array(loose({ name: z.string(), input: z.string(), source: z.enum(["project", "delivery", "ci-artifact"]).nullable(), assessedAt: z.string().nullable(), owner: z.string().optional(), rteVersion: z.string().nullable(), era: z.string().nullable(), buildSystem: z.string().nullable(), migration: PGrade, supplyChain: PGrade, operations: PGrade, manual: z.number().int().nullable(), vulnerableDependencies: z.number().int().nullable(), vulnerabilityIds: z.number().int().nullable(), outdated: z.number().int().nullable(), secureHigh: z.number().int().nullable(), secureMedium: z.number().int().nullable(), components: z.number().int().nullable(), change: loose({ migration: z.string().optional(), supplyChain: z.string().optional(), operations: z.string().optional(), vulnerabilityIds: z.number().int().optional(), new: z.boolean().optional() }).optional(), error: z.string().optional() })),
+  summary: loose({ projects: z.number().int(), failed: z.number().int(), bySource: z.record(z.string(), z.number().int()), era: z.record(z.string(), z.number().int()), migration: z.record(z.string(), z.number().int()), supplyChain: z.record(z.string(), z.number().int()), operations: z.record(z.string(), z.number().int()), vulnerableProjects: z.number().int(), vulnerabilityIds: z.number().int(), secureHigh: z.number().int() }),
+  top: loose({ vulnerableCoordinates: z.array(loose({ dependency: z.string(), projects: z.number().int(), ids: z.array(z.string()) })), secureRules: z.array(loose({ rule: z.string(), guideItem: z.string(), projects: z.number().int(), findings: z.number().int() })), operationsRules: z.array(loose({ rule: z.string(), title: z.string(), projects: z.number().int() })) }),
+  filter: z.string().nullable(),
+  previous: loose({ path: z.string(), generatedAt: z.string().nullable(), removed: z.array(z.string()) }).nullable(),
+  written: z.array(z.string()).optional(),
+  notes: z.array(z.string()),
+});
+
 export const OUTPUT_SCHEMAS = {
   diagnose_egovframe_project: DiagnoseOutput,
   validate_egovframe_project: ValidateOutput,
@@ -439,6 +606,13 @@ export const OUTPUT_SCHEMAS = {
   fix_egovframe_dependencies: DepsFixOutput,
   prepare_egovframe_database: DatabaseOutput,
   verify_egovframe_startup: StartupOutput,
+  externalize_egovframe_config: ExternalizeOutput,
+  map_egovframe_project: ProjectMapOutput,
+  check_egovframe_operations: OperationsOutput,
+  check_egovframe_privacy: PrivacyOutput,
+  list_egovframe_rules: RuleListOutput,
+  check_egovframe_access: AccessOutput,
+  summarize_egovframe_portfolio: PortfolioOutput,
   generate_egovframe_deploy: DeployOutput,
   rehearse_egovframe_migration: RehearseOutput,
   prepare_egovframe_offline_bundle: OfflineBundleOutput,

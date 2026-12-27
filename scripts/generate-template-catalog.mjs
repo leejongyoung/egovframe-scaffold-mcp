@@ -3,7 +3,7 @@
  * 공식 프로젝트 템플릿 카탈로그를 한 파일로 합친다 → catalog/templates.json (v0.26)
  *
  * 세 곳에 흩어져 있던 "어떤 공식 프로젝트가 있는가"를 하나의 스키마로 모은다.
- *   1) Initializr  : templates/templates-projects.json (프로젝트 22종, zip + pom 스냅샷)
+ *   1) Initializr  : templates/templates-projects.json (프로젝트 23종, zip + pom 스냅샷)
  *   2) MCP         : src/project.ts 의 TEMPLATES (공식 저장소 직접 조달, dist/index.js 로 재수출)
  *   3) Development : eGovFrameTemplates/wizards.xml (설정 스니펫 마법사 카테고리)
  *
@@ -65,14 +65,19 @@ export function parseConfigWizards(xml) {
 }
 
 /** Initializr 항목을 공통 스키마로 정규화한다. */
-export function fromInitializr(entries) {
-  return entries.map((e) => ({
-    id: e.projectName,
-    displayName: e.displayName,
-    category: e.category,
-    description: e.description,
-    initializr: { fileName: e.fileName, pomFile: e.pomFile || null },
-  }));
+export function fromInitializr(raw) {
+  // 2026-12-01 부터 { repository, templates: [{ projectName, latestVersion, versions: [...] }] } 형식 — 예전 배열 형식도 읽는다
+  const entries = Array.isArray(raw) ? raw : raw.templates;
+  return entries.map((e) => {
+    const v = (e.versions ?? []).find((x) => x.isLatest) ?? (e.versions ?? [])[0] ?? e;
+    return {
+      id: e.projectName,
+      displayName: e.displayName,
+      category: e.category,
+      description: e.description,
+      initializr: { fileName: v.fileName, pomFile: v.pomFile || null, ...(e.latestVersion ? { version: e.latestVersion } : {}) },
+    };
+  });
 }
 
 /** MCP TEMPLATES 를 공통 스키마로 정규화한다. */
@@ -81,6 +86,9 @@ export function fromMcpTemplates(templates) {
     id,
     repository: t.repo,
     branch: t.branch,
+    // v1.26.2: 저장소 템플릿의 고정 커밋
+    ...(t.commit ? { commit: t.commit } : {}),
+    ...(t.rteVersion ? { rteVersion: t.rteVersion } : {}), ...(t.surveyedAt ? { surveyedAt: t.surveyedAt } : {}), ...(t.previous?.length ? { previous: t.previous } : {}),
     description: t.description,
     multiProject: Boolean(t.multiProject),
     // zip 조달 템플릿은 고정 지문을 카탈로그에 함께 싣는다 — sync 가 upstream LFS 포인터와 대조한다
@@ -106,7 +114,7 @@ export function mergeCatalog(initializrEntries, mcpEntries, mapping) {
       ...e,
       mcpTemplate,
       mcp: mcp
-        ? { repository: mcp.repository, branch: mcp.branch, multiProject: mcp.multiProject, ...(mcp.archive ? { archive: mcp.archive } : {}) }
+        ? { repository: mcp.repository, branch: mcp.branch, ...(mcp.commit ? { commit: mcp.commit } : {}), ...(mcp.rteVersion ? { rteVersion: mcp.rteVersion } : {}), ...(mcp.surveyedAt ? { surveyedAt: mcp.surveyedAt } : {}), ...(mcp.previous?.length ? { previous: mcp.previous } : {}), multiProject: mcp.multiProject, ...(mcp.archive ? { archive: mcp.archive } : {}) }
         : null,
       ...(curated.note ? { note: curated.note } : {}),
     };
@@ -117,6 +125,8 @@ export function mergeCatalog(initializrEntries, mcpEntries, mapping) {
       id: m.id,
       repository: m.repository,
       branch: m.branch,
+      ...(m.commit ? { commit: m.commit } : {}),
+      ...(m.rteVersion ? { rteVersion: m.rteVersion } : {}), ...(m.surveyedAt ? { surveyedAt: m.surveyedAt } : {}), ...(m.previous?.length ? { previous: m.previous } : {}),
       multiProject: m.multiProject,
       ...(mapping.mcpOnlyNotes?.[m.id] ? { note: mapping.mcpOnlyNotes[m.id] } : {}),
     }));
@@ -141,11 +151,13 @@ async function main() {
     projectsText = fs.readFileSync(process.argv[offlineIdx + 1], "utf8");
     wizardsText = fs.readFileSync(process.argv[offlineIdx + 2], "utf8");
   } else {
-    [projectsText, wizardsText] = await Promise.all([
-      fetchText(rawUrl(INITIALIZR_SOURCE)),
-      fetchText(rawUrl(DEVELOPMENT_SOURCE)),
-    ]);
+    projectsText = await fetchText(rawUrl(INITIALIZR_SOURCE));
+    // 개발환경 저장소가 없어진 경우(2026-12-02 확인: eGovFramework/egovframe-development 가 조회되지 않음) 기존 카탈로그의 설정 마법사 절을 그대로 둔다
+    try { wizardsText = await fetchText(rawUrl(DEVELOPMENT_SOURCE)); }
+    catch (e) { console.warn(`개발환경 wizards.xml 을 받지 못했습니다(${e.message}) — 기존 카탈로그의 development·configWizards 를 유지합니다`); wizardsText = null; }
   }
+  const previous = fs.existsSync(OUT) ? JSON.parse(fs.readFileSync(OUT, "utf8")) : null;
+  if (wizardsText === null && !previous) throw new Error("wizards.xml 도 기존 카탈로그도 없습니다");
 
   const mapping = JSON.parse(fs.readFileSync(MAPPING_PATH, "utf8"));
   // Windows 절대경로(C:\\…)는 ESM import 지정자로 쓸 수 없으므로 file:// URL 로 변환한다.
@@ -154,7 +166,7 @@ async function main() {
   const initializrEntries = fromInitializr(JSON.parse(projectsText));
   const mcpEntries = fromMcpTemplates(TEMPLATES);
   const merged = mergeCatalog(initializrEntries, mcpEntries, mapping);
-  const configWizards = parseConfigWizards(wizardsText);
+  const configWizards = wizardsText === null ? previous.configWizards : parseConfigWizards(wizardsText);
 
   const surveyedAt = new Date().toISOString().slice(0, 10);
   const catalog = {
@@ -162,13 +174,15 @@ async function main() {
     generatedBy: "scripts/generate-template-catalog.mjs",
     sources: {
       initializr: { ...INITIALIZR_SOURCE, surveyedAt, entries: initializrEntries.length, sha256: sha256(projectsText) },
-      development: {
-        ...DEVELOPMENT_SOURCE,
-        surveyedAt,
-        categories: configWizards.length,
-        wizards: configWizards.reduce((n, c) => n + c.wizards.length, 0),
-        sha256: sha256(wizardsText),
-      },
+      development: wizardsText === null
+        ? { ...previous.sources.development, unavailableSince: previous.sources.development.unavailableSince ?? surveyedAt }
+        : {
+          ...DEVELOPMENT_SOURCE,
+          surveyedAt,
+          categories: configWizards.length,
+          wizards: configWizards.reduce((n, c) => n + c.wizards.length, 0),
+          sha256: sha256(wizardsText),
+        },
       mcp: { source: "src/project.ts TEMPLATES", templates: mcpEntries.length },
     },
     coverage: merged.coverage,
