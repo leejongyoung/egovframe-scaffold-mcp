@@ -1,6 +1,6 @@
 {
-  "version": "1.11.0",
-  "base": "1.10.0",
+  "version": "1.29.0",
+  "base": "1.28.0",
   "change": "minor",
   "contract": {
     "tools": {
@@ -12,9 +12,30 @@
             "stack"
           ],
           "properties": {
+            "base": {
+              "type": "string",
+              "enum": [
+                "auto",
+                "rte-ai",
+                "sample"
+              ],
+              "default": "auto"
+            },
             "dryRun": {
               "type": "boolean",
               "default": false
+            },
+            "formats": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "docx",
+                  "hwp",
+                  "hwpx",
+                  "pdf"
+                ]
+              }
             },
             "includeInfra": {
               "type": "boolean",
@@ -33,6 +54,14 @@
             },
             "ref": {
               "type": "string"
+            },
+            "search": {
+              "type": "string",
+              "enum": [
+                "dense",
+                "hybrid"
+              ],
+              "default": "dense"
             },
             "stack": {
               "type": "string",
@@ -180,6 +209,439 @@
         "output": null,
         "deprecated": {}
       },
+      "check_egovframe_access": {
+        "input": {
+          "type": "object",
+          "required": [
+            "projectDir"
+          ],
+          "properties": {
+            "baselinePath": {
+              "type": "string"
+            },
+            "format": {
+              "type": "string",
+              "enum": [
+                "csv",
+                "json",
+                "markdown"
+              ],
+              "default": "markdown"
+            },
+            "projectDir": {
+              "type": "string"
+            },
+            "rulePacks": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 10
+            },
+            "topN": {
+              "type": "integer",
+              "default": 40,
+              "minimum": 1,
+              "maximum": 2000
+            }
+          }
+        },
+        "output": {
+          "type": "object",
+          "required": [
+            "durationMs",
+            "findings",
+            "global",
+            "handlers",
+            "ignoreFile",
+            "invalidIgnores",
+            "notes",
+            "projectDir",
+            "rulesVersion",
+            "summary"
+          ],
+          "properties": {
+            "baseline": {
+              "type": "object",
+              "required": [
+                "findings",
+                "path",
+                "resolved"
+              ],
+              "properties": {
+                "findings": {
+                  "type": "integer"
+                },
+                "path": {
+                  "type": "string"
+                },
+                "resolved": {
+                  "type": "integer"
+                }
+              }
+            },
+            "durationMs": {
+              "type": "integer"
+            },
+            "findings": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "action",
+                  "controller",
+                  "file",
+                  "fix",
+                  "kind",
+                  "level",
+                  "line",
+                  "message",
+                  "method",
+                  "severity",
+                  "url"
+                ],
+                "properties": {
+                  "action": {
+                    "type": "string",
+                    "enum": [
+                      "create",
+                      "delete",
+                      "other",
+                      "read",
+                      "update"
+                    ]
+                  },
+                  "controller": {
+                    "type": "string"
+                  },
+                  "file": {
+                    "type": "string"
+                  },
+                  "fingerprint": {
+                    "type": "string"
+                  },
+                  "fix": {
+                    "type": "string"
+                  },
+                  "isNew": {
+                    "type": "boolean"
+                  },
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "missing-ownership",
+                      "sibling-mismatch",
+                      "unprotected-detail",
+                      "unprotected-write"
+                    ]
+                  },
+                  "level": {
+                    "type": "string",
+                    "enum": [
+                      "login",
+                      "none",
+                      "owner",
+                      "role"
+                    ]
+                  },
+                  "line": {
+                    "type": "integer"
+                  },
+                  "message": {
+                    "type": "string"
+                  },
+                  "method": {
+                    "type": "string"
+                  },
+                  "severity": {
+                    "type": "string",
+                    "enum": [
+                      "high",
+                      "low",
+                      "medium"
+                    ]
+                  },
+                  "sibling": {
+                    "type": "object",
+                    "required": [
+                      "level",
+                      "line",
+                      "method"
+                    ],
+                    "properties": {
+                      "level": {
+                        "type": "string",
+                        "enum": [
+                          "login",
+                          "none",
+                          "owner",
+                          "role"
+                        ]
+                      },
+                      "line": {
+                        "type": "integer"
+                      },
+                      "method": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "url": {
+                    "type": "string"
+                  }
+                }
+              }
+            },
+            "global": {
+              "type": "object",
+              "required": [
+                "exclude",
+                "file",
+                "kind",
+                "note",
+                "protect"
+              ],
+              "properties": {
+                "exclude": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "file": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "egov-security",
+                    "interceptor",
+                    "none",
+                    "spring-security"
+                  ]
+                },
+                "note": {
+                  "type": "string"
+                },
+                "protect": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
+            },
+            "handlers": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "action",
+                  "controller",
+                  "evidence",
+                  "file",
+                  "globalLogin",
+                  "http",
+                  "level",
+                  "line",
+                  "method",
+                  "ownerData",
+                  "urls"
+                ],
+                "properties": {
+                  "action": {
+                    "type": "string",
+                    "enum": [
+                      "create",
+                      "delete",
+                      "other",
+                      "read",
+                      "update"
+                    ]
+                  },
+                  "controller": {
+                    "type": "string"
+                  },
+                  "evidence": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "file": {
+                    "type": "string"
+                  },
+                  "globalLogin": {
+                    "type": [
+                      "boolean",
+                      "null"
+                    ]
+                  },
+                  "http": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "level": {
+                    "type": "string",
+                    "enum": [
+                      "login",
+                      "none",
+                      "owner",
+                      "role"
+                    ]
+                  },
+                  "line": {
+                    "type": "integer"
+                  },
+                  "method": {
+                    "type": "string"
+                  },
+                  "ownerData": {
+                    "type": "boolean"
+                  },
+                  "urls": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            },
+            "ignoreFile": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "invalidIgnores": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "notes": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "projectDir": {
+              "type": "string"
+            },
+            "rulePacks": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "name",
+                  "sections",
+                  "sha256",
+                  "version"
+                ],
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "sections": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "enum": [
+                        "access",
+                        "dependencies",
+                        "operations",
+                        "privacy",
+                        "secureCoding"
+                      ]
+                    }
+                  },
+                  "sha256": {
+                    "type": "string"
+                  },
+                  "version": {
+                    "type": "string"
+                  }
+                }
+              }
+            },
+            "rulesVersion": {
+              "type": "object",
+              "required": [
+                "surveyedAt"
+              ],
+              "properties": {
+                "surveyedAt": {
+                  "type": "string"
+                }
+              }
+            },
+            "summary": {
+              "type": "object",
+              "required": [
+                "byAction",
+                "byLevel",
+                "controllers",
+                "handlers",
+                "high",
+                "low",
+                "medium",
+                "suppressed",
+                "writes",
+                "writesWithoutCheck"
+              ],
+              "properties": {
+                "byAction": {
+                  "type": "object"
+                },
+                "byLevel": {
+                  "type": "object"
+                },
+                "controllers": {
+                  "type": "integer"
+                },
+                "handlers": {
+                  "type": "integer"
+                },
+                "high": {
+                  "type": "integer"
+                },
+                "low": {
+                  "type": "integer"
+                },
+                "medium": {
+                  "type": "integer"
+                },
+                "new": {
+                  "anyOf": [
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "suppressed": {
+                  "type": "integer"
+                },
+                "writes": {
+                  "type": "integer"
+                },
+                "writesWithoutCheck": {
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "deprecated": {}
+      },
       "check_egovframe_dependencies": {
         "input": {
           "type": "object",
@@ -219,6 +681,13 @@
               "default": 300000,
               "minimum": 10000,
               "maximum": 1800000
+            },
+            "rulePacks": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 10
             }
           }
         },
@@ -467,6 +936,56 @@
                 }
               }
             },
+            "localRepository": {
+              "type": "object",
+              "required": [
+                "checked",
+                "dir",
+                "stale"
+              ],
+              "properties": {
+                "checked": {
+                  "type": "integer"
+                },
+                "dir": {
+                  "type": "string"
+                },
+                "stale": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "actualSha256",
+                      "artifactId",
+                      "expectedSha256",
+                      "groupId",
+                      "path",
+                      "version"
+                    ],
+                    "properties": {
+                      "actualSha256": {
+                        "type": "string"
+                      },
+                      "artifactId": {
+                        "type": "string"
+                      },
+                      "expectedSha256": {
+                        "type": "string"
+                      },
+                      "groupId": {
+                        "type": "string"
+                      },
+                      "path": {
+                        "type": "string"
+                      },
+                      "version": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              }
+            },
             "notes": {
               "type": "array",
               "items": {
@@ -602,6 +1121,42 @@
                 }
               }
             },
+            "rulePacks": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "name",
+                  "sections",
+                  "sha256",
+                  "version"
+                ],
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "sections": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "enum": [
+                        "access",
+                        "dependencies",
+                        "operations",
+                        "privacy",
+                        "secureCoding"
+                      ]
+                    }
+                  },
+                  "sha256": {
+                    "type": "string"
+                  },
+                  "version": {
+                    "type": "string"
+                  }
+                }
+              }
+            },
             "summary": {
               "type": "object"
             },
@@ -669,6 +1224,819 @@
                       }
                     }
                   }
+                }
+              }
+            }
+          }
+        },
+        "deprecated": {}
+      },
+      "check_egovframe_operations": {
+        "input": {
+          "type": "object",
+          "required": [
+            "projectDir"
+          ],
+          "properties": {
+            "baselinePath": {
+              "type": "string"
+            },
+            "format": {
+              "type": "string",
+              "enum": [
+                "json",
+                "markdown"
+              ],
+              "default": "markdown"
+            },
+            "profile": {
+              "type": "string"
+            },
+            "projectDir": {
+              "type": "string"
+            },
+            "rulePacks": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 10
+            },
+            "rules": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "actuator-exposure",
+                  "console-only-logging",
+                  "cookie-flags",
+                  "debug-log-level",
+                  "devtools-dependency",
+                  "egov-dev-flags",
+                  "egov-security-default-chain",
+                  "egov-security-matcher-type",
+                  "egov-security-permit-all-broad",
+                  "egov-security-weak-hash",
+                  "embedded-db-in-production",
+                  "error-exposure",
+                  "error-page-missing",
+                  "hardcoded-secret-config",
+                  "no-production-profile",
+                  "pool-size-missing",
+                  "pool-timeouts-missing",
+                  "session-timeout",
+                  "sql-logging-driver",
+                  "upload-limits",
+                  "upload-path"
+                ]
+              }
+            },
+            "topN": {
+              "type": "integer",
+              "default": 50,
+              "minimum": 1,
+              "maximum": 1000
+            }
+          }
+        },
+        "output": {
+          "type": "object",
+          "required": [
+            "configSet",
+            "filesScanned",
+            "findings",
+            "grade",
+            "ignoreFile",
+            "invalidIgnores",
+            "notes",
+            "projectDir",
+            "rules",
+            "rulesVersion",
+            "runtime",
+            "summary"
+          ],
+          "properties": {
+            "baseline": {
+              "type": "object",
+              "required": [
+                "findings",
+                "path",
+                "resolved"
+              ],
+              "properties": {
+                "findings": {
+                  "type": "integer"
+                },
+                "path": {
+                  "type": "string"
+                },
+                "resolved": {
+                  "type": "integer"
+                }
+              }
+            },
+            "configSet": {
+              "type": "object",
+              "required": [
+                "excludedProfiles",
+                "profile",
+                "properties"
+              ],
+              "properties": {
+                "excludedProfiles": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "profile": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "properties": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
+            },
+            "filesScanned": {
+              "type": "integer"
+            },
+            "findings": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "basis",
+                  "category",
+                  "code",
+                  "file",
+                  "fix",
+                  "line",
+                  "message",
+                  "rule",
+                  "severity",
+                  "title"
+                ],
+                "properties": {
+                  "basis": {
+                    "type": "string"
+                  },
+                  "category": {
+                    "type": "string"
+                  },
+                  "code": {
+                    "type": "string"
+                  },
+                  "file": {
+                    "type": "string"
+                  },
+                  "fingerprint": {
+                    "type": "string"
+                  },
+                  "fix": {
+                    "type": "string"
+                  },
+                  "isNew": {
+                    "type": "boolean"
+                  },
+                  "line": {
+                    "type": "integer"
+                  },
+                  "message": {
+                    "type": "string"
+                  },
+                  "rule": {
+                    "type": "string"
+                  },
+                  "severity": {
+                    "type": "string",
+                    "enum": [
+                      "high",
+                      "low",
+                      "medium"
+                    ]
+                  },
+                  "suggestion": {
+                    "type": "string"
+                  },
+                  "title": {
+                    "type": "string"
+                  }
+                }
+              }
+            },
+            "grade": {
+              "type": "object",
+              "required": [
+                "formula",
+                "grade"
+              ],
+              "properties": {
+                "formula": {
+                  "type": "string"
+                },
+                "grade": {
+                  "type": "string",
+                  "enum": [
+                    "A",
+                    "B",
+                    "C",
+                    "D"
+                  ]
+                }
+              }
+            },
+            "ignoreFile": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "invalidIgnores": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "notes": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "projectDir": {
+              "type": "string"
+            },
+            "rulePacks": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "name",
+                  "sections",
+                  "sha256",
+                  "version"
+                ],
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "sections": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "enum": [
+                        "access",
+                        "dependencies",
+                        "operations",
+                        "privacy",
+                        "secureCoding"
+                      ]
+                    }
+                  },
+                  "sha256": {
+                    "type": "string"
+                  },
+                  "version": {
+                    "type": "string"
+                  }
+                }
+              }
+            },
+            "rules": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "category",
+                  "findings",
+                  "rule",
+                  "severity",
+                  "status",
+                  "title"
+                ],
+                "properties": {
+                  "category": {
+                    "type": "string"
+                  },
+                  "findings": {
+                    "type": "integer"
+                  },
+                  "rule": {
+                    "type": "string"
+                  },
+                  "severity": {
+                    "type": "string",
+                    "enum": [
+                      "high",
+                      "low",
+                      "medium"
+                    ]
+                  },
+                  "status": {
+                    "type": "string",
+                    "enum": [
+                      "fail",
+                      "n/a",
+                      "pass"
+                    ]
+                  },
+                  "title": {
+                    "type": "string"
+                  }
+                }
+              }
+            },
+            "rulesVersion": {
+              "type": "object",
+              "required": [
+                "rules",
+                "surveyedAt"
+              ],
+              "properties": {
+                "rules": {
+                  "type": "integer"
+                },
+                "surveyedAt": {
+                  "type": "string"
+                }
+              }
+            },
+            "runtime": {
+              "type": "string",
+              "enum": [
+                "boot",
+                "classic",
+                "unknown"
+              ]
+            },
+            "summary": {
+              "type": "object",
+              "required": [
+                "fail",
+                "high",
+                "low",
+                "medium",
+                "na",
+                "pass",
+                "suppressed",
+                "total"
+              ],
+              "properties": {
+                "fail": {
+                  "type": "integer"
+                },
+                "high": {
+                  "type": "integer"
+                },
+                "low": {
+                  "type": "integer"
+                },
+                "medium": {
+                  "type": "integer"
+                },
+                "na": {
+                  "type": "integer"
+                },
+                "new": {
+                  "anyOf": [
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "pass": {
+                  "type": "integer"
+                },
+                "suppressed": {
+                  "type": "integer"
+                },
+                "total": {
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "deprecated": {}
+      },
+      "check_egovframe_privacy": {
+        "input": {
+          "type": "object",
+          "required": [
+            "projectDir"
+          ],
+          "properties": {
+            "baselinePath": {
+              "type": "string"
+            },
+            "format": {
+              "type": "string",
+              "enum": [
+                "csv",
+                "json",
+                "markdown"
+              ],
+              "default": "markdown"
+            },
+            "projectDir": {
+              "type": "string"
+            },
+            "rulePacks": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 10
+            },
+            "topN": {
+              "type": "integer",
+              "default": 30,
+              "minimum": 1,
+              "maximum": 1000
+            }
+          }
+        },
+        "output": {
+          "type": "object",
+          "required": [
+            "columns",
+            "durationMs",
+            "findings",
+            "flows",
+            "ignoreFile",
+            "invalidIgnores",
+            "notes",
+            "projectDir",
+            "rulesVersion",
+            "summary"
+          ],
+          "properties": {
+            "baseline": {
+              "type": "object",
+              "required": [
+                "findings",
+                "path",
+                "resolved"
+              ],
+              "properties": {
+                "findings": {
+                  "type": "integer"
+                },
+                "path": {
+                  "type": "string"
+                },
+                "resolved": {
+                  "type": "integer"
+                }
+              }
+            },
+            "columns": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "column",
+                  "file",
+                  "grade",
+                  "item",
+                  "label",
+                  "line",
+                  "source",
+                  "table"
+                ],
+                "properties": {
+                  "column": {
+                    "type": "string"
+                  },
+                  "file": {
+                    "type": "string"
+                  },
+                  "grade": {
+                    "type": "string",
+                    "enum": [
+                      "credential",
+                      "financial",
+                      "general",
+                      "unique-id"
+                    ]
+                  },
+                  "item": {
+                    "type": "string"
+                  },
+                  "label": {
+                    "type": "string"
+                  },
+                  "line": {
+                    "type": "integer"
+                  },
+                  "source": {
+                    "type": "string",
+                    "enum": [
+                      "ddl",
+                      "mapper"
+                    ]
+                  },
+                  "table": {
+                    "type": "string"
+                  }
+                }
+              }
+            },
+            "durationMs": {
+              "type": "number"
+            },
+            "findings": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "code",
+                  "evidence",
+                  "file",
+                  "grade",
+                  "item",
+                  "kind",
+                  "label",
+                  "line",
+                  "message",
+                  "severity"
+                ],
+                "properties": {
+                  "code": {
+                    "type": "string"
+                  },
+                  "column": {
+                    "type": "string"
+                  },
+                  "evidence": {
+                    "type": "string"
+                  },
+                  "file": {
+                    "type": "string"
+                  },
+                  "fingerprint": {
+                    "type": "string"
+                  },
+                  "grade": {
+                    "type": "string",
+                    "enum": [
+                      "credential",
+                      "financial",
+                      "general",
+                      "unique-id"
+                    ]
+                  },
+                  "isNew": {
+                    "type": "boolean"
+                  },
+                  "item": {
+                    "type": "string"
+                  },
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "log-exposure",
+                      "plaintext-storage",
+                      "screen-exposure"
+                    ]
+                  },
+                  "label": {
+                    "type": "string"
+                  },
+                  "line": {
+                    "type": "integer"
+                  },
+                  "message": {
+                    "type": "string"
+                  },
+                  "severity": {
+                    "type": "string",
+                    "enum": [
+                      "high",
+                      "medium"
+                    ]
+                  },
+                  "table": {
+                    "type": "string"
+                  },
+                  "variants": {
+                    "type": "integer"
+                  }
+                }
+              }
+            },
+            "flows": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "controllers",
+                  "daos",
+                  "grades",
+                  "items",
+                  "read",
+                  "services",
+                  "table",
+                  "urls",
+                  "views",
+                  "write"
+                ],
+                "properties": {
+                  "controllers": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "daos": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "grades": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "enum": [
+                        "credential",
+                        "financial",
+                        "general",
+                        "unique-id"
+                      ]
+                    }
+                  },
+                  "items": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "read": {
+                    "type": "integer"
+                  },
+                  "services": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "table": {
+                    "type": "string"
+                  },
+                  "urls": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "views": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "write": {
+                    "type": "integer"
+                  }
+                }
+              }
+            },
+            "ignoreFile": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "invalidIgnores": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "notes": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "projectDir": {
+              "type": "string"
+            },
+            "rulePacks": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "name",
+                  "sections",
+                  "sha256",
+                  "version"
+                ],
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "sections": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "enum": [
+                        "access",
+                        "dependencies",
+                        "operations",
+                        "privacy",
+                        "secureCoding"
+                      ]
+                    }
+                  },
+                  "sha256": {
+                    "type": "string"
+                  },
+                  "version": {
+                    "type": "string"
+                  }
+                }
+              }
+            },
+            "rulesVersion": {
+              "type": "object",
+              "required": [
+                "items",
+                "surveyedAt"
+              ],
+              "properties": {
+                "items": {
+                  "type": "integer"
+                },
+                "surveyedAt": {
+                  "type": "string"
+                }
+              }
+            },
+            "summary": {
+              "type": "object",
+              "required": [
+                "byGrade",
+                "columns",
+                "ddlFiles",
+                "high",
+                "items",
+                "mapperStatements",
+                "medium",
+                "suppressed",
+                "tables",
+                "uniqueIdTables"
+              ],
+              "properties": {
+                "byGrade": {
+                  "type": "object"
+                },
+                "columns": {
+                  "type": "integer"
+                },
+                "ddlFiles": {
+                  "type": "integer"
+                },
+                "high": {
+                  "type": "integer"
+                },
+                "items": {
+                  "type": "integer"
+                },
+                "mapperStatements": {
+                  "type": "integer"
+                },
+                "medium": {
+                  "type": "integer"
+                },
+                "new": {
+                  "anyOf": [
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "suppressed": {
+                  "type": "integer"
+                },
+                "tables": {
+                  "type": "integer"
+                },
+                "uniqueIdTables": {
+                  "type": "integer"
                 }
               }
             }
@@ -1236,6 +2604,13 @@
             "projectDir": {
               "type": "string"
             },
+            "rulePacks": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 10
+            },
             "rules": {
               "type": "array",
               "items": {
@@ -1537,6 +2912,42 @@
             "projectDir": {
               "type": "string"
             },
+            "rulePacks": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "name",
+                  "sections",
+                  "sha256",
+                  "version"
+                ],
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "sections": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "enum": [
+                        "access",
+                        "dependencies",
+                        "operations",
+                        "privacy",
+                        "secureCoding"
+                      ]
+                    }
+                  },
+                  "sha256": {
+                    "type": "string"
+                  },
+                  "version": {
+                    "type": "string"
+                  }
+                }
+              }
+            },
             "rulesVersion": {
               "type": "object",
               "required": [
@@ -1691,6 +3102,15 @@
             "ref": {
               "type": "string"
             },
+            "rteVersion": {
+              "type": "string",
+              "enum": [
+                "5.0.0",
+                "5.0.1",
+                "5.0.2",
+                "5.1.0"
+              ]
+            },
             "template": {
               "type": "string",
               "enum": [
@@ -1706,6 +3126,7 @@
                 "mobile-common-components",
                 "mobile-device-api",
                 "mobile-web",
+                "modulith-common-components",
                 "msa-common-components",
                 "msa-edu",
                 "msa-portal-backend",
@@ -2139,6 +3560,37 @@
             "projectDir": {
               "type": "string"
             },
+            "projectMap": {
+              "type": "object",
+              "required": [
+                "durationMs",
+                "orphanMappers",
+                "tables",
+                "unresolvedRate",
+                "urls",
+                "views"
+              ],
+              "properties": {
+                "durationMs": {
+                  "type": "integer"
+                },
+                "orphanMappers": {
+                  "type": "integer"
+                },
+                "tables": {
+                  "type": "integer"
+                },
+                "unresolvedRate": {
+                  "type": "number"
+                },
+                "urls": {
+                  "type": "integer"
+                },
+                "views": {
+                  "type": "integer"
+                }
+              }
+            },
             "suggestions": {
               "type": "array",
               "items": {
@@ -2162,6 +3614,420 @@
           }
         },
         "output": null,
+        "deprecated": {}
+      },
+      "externalize_egovframe_config": {
+        "input": {
+          "type": "object",
+          "required": [
+            "projectDir"
+          ],
+          "properties": {
+            "dryRun": {
+              "type": "boolean",
+              "default": true
+            },
+            "format": {
+              "type": "string",
+              "enum": [
+                "json",
+                "markdown"
+              ],
+              "default": "markdown"
+            },
+            "mode": {
+              "type": "string",
+              "enum": [
+                "auto",
+                "crypto",
+                "env"
+              ],
+              "default": "auto"
+            },
+            "paths": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "projectDir": {
+              "type": "string"
+            },
+            "timeoutMs": {
+              "type": "integer",
+              "default": 300000,
+              "minimum": 30000,
+              "maximum": 1800000
+            },
+            "tomcatHome": {
+              "type": "string"
+            },
+            "verify": {
+              "type": "boolean",
+              "default": false
+            }
+          }
+        },
+        "output": {
+          "type": "object",
+          "required": [
+            "deployUpdated",
+            "dryRun",
+            "env",
+            "files",
+            "findings",
+            "generated",
+            "manual",
+            "mode",
+            "notes",
+            "projectDir",
+            "runtime",
+            "secureCoding",
+            "summary"
+          ],
+          "properties": {
+            "backupDir": {
+              "type": "string"
+            },
+            "deployUpdated": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "dryRun": {
+              "type": "boolean"
+            },
+            "env": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "example",
+                  "keys",
+                  "name"
+                ],
+                "properties": {
+                  "example": {
+                    "type": "string"
+                  },
+                  "keys": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                }
+              }
+            },
+            "files": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "changes",
+                  "path"
+                ],
+                "properties": {
+                  "changes": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "after",
+                        "before",
+                        "line"
+                      ],
+                      "properties": {
+                        "after": {
+                          "type": "string"
+                        },
+                        "before": {
+                          "type": "string"
+                        },
+                        "line": {
+                          "type": "integer"
+                        }
+                      }
+                    }
+                  },
+                  "path": {
+                    "type": "string"
+                  }
+                }
+              }
+            },
+            "findings": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "action",
+                  "directReaders",
+                  "file",
+                  "format",
+                  "key",
+                  "kind",
+                  "line",
+                  "masked"
+                ],
+                "properties": {
+                  "action": {
+                    "type": "string",
+                    "enum": [
+                      "crypto-path",
+                      "encrypted",
+                      "env",
+                      "manual"
+                    ]
+                  },
+                  "directReaders": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "envName": {
+                    "type": "string"
+                  },
+                  "file": {
+                    "type": "string"
+                  },
+                  "format": {
+                    "type": "string",
+                    "enum": [
+                      "properties",
+                      "xml",
+                      "yaml"
+                    ]
+                  },
+                  "key": {
+                    "type": "string"
+                  },
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "crypto-key",
+                      "db-password",
+                      "file-crypto-key",
+                      "secret"
+                    ]
+                  },
+                  "line": {
+                    "type": "integer"
+                  },
+                  "masked": {
+                    "type": "string"
+                  },
+                  "reason": {
+                    "type": "string"
+                  }
+                }
+              }
+            },
+            "generated": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "manual": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "file",
+                  "key",
+                  "line",
+                  "reason"
+                ],
+                "properties": {
+                  "file": {
+                    "type": "string"
+                  },
+                  "key": {
+                    "type": "string"
+                  },
+                  "line": {
+                    "type": "integer"
+                  },
+                  "reason": {
+                    "type": "string"
+                  }
+                }
+              }
+            },
+            "mode": {
+              "type": "string",
+              "enum": [
+                "auto",
+                "crypto",
+                "env"
+              ]
+            },
+            "notes": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "planPath": {
+              "type": "string"
+            },
+            "projectDir": {
+              "type": "string"
+            },
+            "rolledBack": {
+              "type": "boolean"
+            },
+            "runtime": {
+              "type": "string",
+              "enum": [
+                "boot",
+                "tomcat",
+                "unknown"
+              ]
+            },
+            "secureCoding": {
+              "type": "object",
+              "required": [
+                "after",
+                "before",
+                "rule"
+              ],
+              "properties": {
+                "after": {
+                  "anyOf": [
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "before": {
+                  "type": "integer"
+                },
+                "rule": {
+                  "type": "string"
+                }
+              }
+            },
+            "summary": {
+              "type": "object",
+              "required": [
+                "cryptoPath",
+                "encrypted",
+                "env",
+                "files",
+                "found",
+                "manual"
+              ],
+              "properties": {
+                "cryptoPath": {
+                  "type": "integer"
+                },
+                "encrypted": {
+                  "type": "integer"
+                },
+                "env": {
+                  "type": "integer"
+                },
+                "files": {
+                  "type": "integer"
+                },
+                "found": {
+                  "type": "integer"
+                },
+                "manual": {
+                  "type": "integer"
+                }
+              }
+            },
+            "verify": {
+              "type": "object",
+              "required": [
+                "durationMs",
+                "env",
+                "ran",
+                "success"
+              ],
+              "properties": {
+                "cause": {
+                  "type": "object",
+                  "required": [
+                    "hint",
+                    "kind",
+                    "summary"
+                  ],
+                  "properties": {
+                    "bean": {
+                      "type": "string"
+                    },
+                    "driver": {
+                      "type": "string"
+                    },
+                    "hint": {
+                      "type": "string"
+                    },
+                    "jdbcUrl": {
+                      "type": "string"
+                    },
+                    "kind": {
+                      "type": "string",
+                      "enum": [
+                        "bean-creation",
+                        "build",
+                        "config-missing",
+                        "db-connection",
+                        "db-schema",
+                        "driver-missing",
+                        "http-error",
+                        "javax-namespace",
+                        "mapper-xml",
+                        "other",
+                        "port-in-use",
+                        "repository-unavailable",
+                        "timeout"
+                      ]
+                    },
+                    "line": {
+                      "type": "integer"
+                    },
+                    "resource": {
+                      "type": "string"
+                    },
+                    "summary": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "durationMs": {
+                  "type": "integer"
+                },
+                "env": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "ran": {
+                  "type": "boolean"
+                },
+                "success": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                }
+              }
+            }
+          }
+        },
         "deprecated": {}
       },
       "fix_egovframe_dependencies": {
@@ -2925,6 +4791,10 @@
             "projectDir"
           ],
           "properties": {
+            "baselineDir": {
+              "type": "string",
+              "pattern": "^(?!.*(?:^|\\/)\\.\\.(?:\\/|$))(?:\\.\\/)?[A-Za-z0-9_.\\-][A-Za-z0-9_.\\/\\-]{0,200}$"
+            },
             "delivery": {
               "type": "boolean",
               "default": false
@@ -2970,6 +4840,10 @@
             },
             "projectDir": {
               "type": "string"
+            },
+            "rulePacks": {
+              "type": "string",
+              "pattern": "^(?!.*(?:^|[\\\\/])\\.\\.(?:[\\\\/]|$))(?:\\/|[A-Za-z]:[\\\\/]|\\.\\/)?[A-Za-z0-9_.\\-][A-Za-z0-9_.\\/\\\\-]{0,250}$"
             },
             "secureCoding": {
               "type": "boolean",
@@ -3124,6 +4998,9 @@
                   "generated": {
                     "type": "boolean",
                     "default": false
+                  },
+                  "hasDefault": {
+                    "type": "boolean"
                   },
                   "javaType": {
                     "type": "string",
@@ -3288,6 +5165,14 @@
               },
               "maxItems": 50
             },
+            "observability": {
+              "type": "string",
+              "enum": [
+                "none",
+                "otel"
+              ],
+              "default": "none"
+            },
             "projectDir": {
               "type": "string"
             },
@@ -3382,6 +5267,29 @@
               "properties": {
                 "actuator": {
                   "type": "boolean"
+                },
+                "ai": {
+                  "type": "object",
+                  "required": [
+                    "search",
+                    "stack"
+                  ],
+                  "properties": {
+                    "search": {
+                      "type": "string",
+                      "enum": [
+                        "dense",
+                        "hybrid"
+                      ]
+                    },
+                    "stack": {
+                      "type": "string",
+                      "enum": [
+                        "langchain4j",
+                        "spring-ai"
+                      ]
+                    }
+                  }
                 },
                 "appName": {
                   "type": "string"
@@ -3692,6 +5600,10 @@
             "projectDir"
           ],
           "properties": {
+            "baselineDir": {
+              "type": "string",
+              "pattern": "^(?!.*(?:^|\\/)\\.\\.(?:\\/|$))(?:\\.\\/)?[A-Za-z0-9_.\\-][A-Za-z0-9_.\\/\\-]{0,200}$"
+            },
             "dryRun": {
               "type": "boolean",
               "default": false
@@ -3731,6 +5643,13 @@
               "default": 300000,
               "minimum": 10000,
               "maximum": 1800000
+            },
+            "rulePacks": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 10
             },
             "sbomPath": {
               "type": "string",
@@ -3786,6 +5705,70 @@
                 "tool"
               ],
               "properties": {
+                "access": {
+                  "type": "object",
+                  "required": [
+                    "global",
+                    "handlers",
+                    "high",
+                    "low",
+                    "medium",
+                    "writes",
+                    "writesWithoutCheck"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "global": {
+                      "type": "string"
+                    },
+                    "handlers": {
+                      "type": "integer"
+                    },
+                    "high": {
+                      "type": "integer"
+                    },
+                    "low": {
+                      "type": "integer"
+                    },
+                    "medium": {
+                      "type": "integer"
+                    },
+                    "writes": {
+                      "type": "integer"
+                    },
+                    "writesWithoutCheck": {
+                      "type": "integer"
+                    }
+                  }
+                },
+                "consistency": {
+                  "type": "object",
+                  "required": [
+                    "byKind",
+                    "countPairs",
+                    "errors",
+                    "warnings"
+                  ],
+                  "properties": {
+                    "byKind": {
+                      "type": "object"
+                    },
+                    "countPairs": {
+                      "type": "integer"
+                    },
+                    "error": {
+                      "type": "string"
+                    },
+                    "errors": {
+                      "type": "integer"
+                    },
+                    "warnings": {
+                      "type": "integer"
+                    }
+                  }
+                },
                 "dependencies": {
                   "type": "object",
                   "required": [
@@ -4151,6 +6134,44 @@
                     }
                   }
                 },
+                "mapper": {
+                  "type": "object",
+                  "required": [
+                    "byKind",
+                    "errors",
+                    "missing",
+                    "namespaces",
+                    "statements",
+                    "variantGaps",
+                    "warnings"
+                  ],
+                  "properties": {
+                    "byKind": {
+                      "type": "object"
+                    },
+                    "error": {
+                      "type": "string"
+                    },
+                    "errors": {
+                      "type": "integer"
+                    },
+                    "missing": {
+                      "type": "integer"
+                    },
+                    "namespaces": {
+                      "type": "integer"
+                    },
+                    "statements": {
+                      "type": "integer"
+                    },
+                    "variantGaps": {
+                      "type": "integer"
+                    },
+                    "warnings": {
+                      "type": "integer"
+                    }
+                  }
+                },
                 "migration": {
                   "type": "object",
                   "required": [
@@ -4250,6 +6271,75 @@
                   "type": "array",
                   "items": {
                     "type": "string"
+                  }
+                },
+                "operations": {
+                  "type": "object",
+                  "required": [
+                    "fail",
+                    "failed",
+                    "grade",
+                    "high",
+                    "low",
+                    "medium",
+                    "na",
+                    "pass",
+                    "total"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "fail": {
+                      "type": "integer"
+                    },
+                    "failed": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "findings",
+                          "rule",
+                          "severity",
+                          "title"
+                        ],
+                        "properties": {
+                          "findings": {
+                            "type": "integer"
+                          },
+                          "rule": {
+                            "type": "string"
+                          },
+                          "severity": {
+                            "type": "string"
+                          },
+                          "title": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    },
+                    "grade": {
+                      "type": "string"
+                    },
+                    "high": {
+                      "type": "integer"
+                    },
+                    "low": {
+                      "type": "integer"
+                    },
+                    "medium": {
+                      "type": "integer"
+                    },
+                    "na": {
+                      "type": "integer"
+                    },
+                    "pass": {
+                      "type": "integer"
+                    },
+                    "total": {
+                      "type": "integer"
+                    }
                   }
                 },
                 "overview": {
@@ -4399,6 +6489,36 @@
                     }
                   }
                 },
+                "privacy": {
+                  "type": "object",
+                  "required": [
+                    "columns",
+                    "high",
+                    "medium",
+                    "tables",
+                    "uniqueIdTables"
+                  ],
+                  "properties": {
+                    "columns": {
+                      "type": "integer"
+                    },
+                    "error": {
+                      "type": "string"
+                    },
+                    "high": {
+                      "type": "integer"
+                    },
+                    "medium": {
+                      "type": "integer"
+                    },
+                    "tables": {
+                      "type": "integer"
+                    },
+                    "uniqueIdTables": {
+                      "type": "integer"
+                    }
+                  }
+                },
                 "projectDir": {
                   "type": "string"
                 },
@@ -4435,6 +6555,37 @@
                     "at": {
                       "type": "string"
                     },
+                    "checks": {
+                      "type": "object",
+                      "required": [
+                        "after",
+                        "before",
+                        "new",
+                        "newHigh",
+                        "resolved",
+                        "resolvedHigh"
+                      ],
+                      "properties": {
+                        "after": {
+                          "type": "integer"
+                        },
+                        "before": {
+                          "type": "integer"
+                        },
+                        "new": {
+                          "type": "integer"
+                        },
+                        "newHigh": {
+                          "type": "integer"
+                        },
+                        "resolved": {
+                          "type": "integer"
+                        },
+                        "resolvedHigh": {
+                          "type": "integer"
+                        }
+                      }
+                    },
                     "origin": {
                       "type": [
                         "string",
@@ -4443,6 +6594,61 @@
                     },
                     "projectUnchanged": {
                       "type": "boolean"
+                    },
+                    "reapply": {
+                      "type": "object",
+                      "required": [
+                        "absorbed",
+                        "conflicts",
+                        "reapplied"
+                      ],
+                      "properties": {
+                        "absorbed": {
+                          "type": "integer"
+                        },
+                        "conflicts": {
+                          "type": "integer"
+                        },
+                        "reapplied": {
+                          "type": "integer"
+                        }
+                      }
+                    }
+                  }
+                },
+                "rulePacks": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "name",
+                      "sections",
+                      "sha256",
+                      "version"
+                    ],
+                    "properties": {
+                      "name": {
+                        "type": "string"
+                      },
+                      "sections": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "enum": [
+                            "access",
+                            "dependencies",
+                            "operations",
+                            "privacy",
+                            "secureCoding"
+                          ]
+                        }
+                      },
+                      "sha256": {
+                        "type": "string"
+                      },
+                      "version": {
+                        "type": "string"
+                      }
                     }
                   }
                 },
@@ -4920,12 +7126,817 @@
         "output": null,
         "deprecated": {}
       },
+      "list_egovframe_rules": {
+        "input": {
+          "type": "object",
+          "properties": {
+            "format": {
+              "type": "string",
+              "enum": [
+                "json",
+                "markdown"
+              ],
+              "default": "markdown"
+            },
+            "rulePacks": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 10
+            },
+            "tools": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "access",
+                  "dependencies",
+                  "operations",
+                  "privacy",
+                  "secureCoding"
+                ]
+              }
+            },
+            "topN": {
+              "type": "integer",
+              "default": 200,
+              "minimum": 1,
+              "maximum": 2000
+            }
+          }
+        },
+        "output": {
+          "type": "object",
+          "required": [
+            "notes",
+            "rulePacks",
+            "rules",
+            "summary"
+          ],
+          "properties": {
+            "notes": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "rulePacks": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "name",
+                  "sections",
+                  "sha256",
+                  "version"
+                ],
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "sections": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "enum": [
+                        "access",
+                        "dependencies",
+                        "operations",
+                        "privacy",
+                        "secureCoding"
+                      ]
+                    }
+                  },
+                  "sha256": {
+                    "type": "string"
+                  },
+                  "version": {
+                    "type": "string"
+                  }
+                }
+              }
+            },
+            "rules": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "id",
+                  "severity",
+                  "source",
+                  "status",
+                  "title",
+                  "tool"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "severity": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "source": {
+                    "type": "string"
+                  },
+                  "status": {
+                    "type": "string",
+                    "enum": [
+                      "active",
+                      "disabled"
+                    ]
+                  },
+                  "title": {
+                    "type": "string"
+                  },
+                  "tool": {
+                    "type": "string",
+                    "enum": [
+                      "access",
+                      "dependencies",
+                      "operations",
+                      "privacy",
+                      "secureCoding"
+                    ]
+                  }
+                }
+              }
+            },
+            "summary": {
+              "type": "object",
+              "required": [
+                "bundled",
+                "byTool",
+                "disabled",
+                "fromPacks",
+                "total"
+              ],
+              "properties": {
+                "bundled": {
+                  "type": "integer"
+                },
+                "byTool": {
+                  "type": "object"
+                },
+                "disabled": {
+                  "type": "integer"
+                },
+                "fromPacks": {
+                  "type": "integer"
+                },
+                "total": {
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "deprecated": {}
+      },
       "list_egovframe_templates": {
         "input": {
           "type": "object",
           "properties": {}
         },
         "output": null,
+        "deprecated": {}
+      },
+      "map_egovframe_project": {
+        "input": {
+          "type": "object",
+          "required": [
+            "projectDir"
+          ],
+          "properties": {
+            "components": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "format": {
+              "type": "string",
+              "enum": [
+                "json",
+                "markdown",
+                "mermaid"
+              ],
+              "default": "markdown"
+            },
+            "impactClass": {
+              "type": "string"
+            },
+            "impactTable": {
+              "type": "string"
+            },
+            "impactUrl": {
+              "type": "string"
+            },
+            "impactView": {
+              "type": "string"
+            },
+            "projectDir": {
+              "type": "string"
+            },
+            "topN": {
+              "type": "integer",
+              "default": 30,
+              "minimum": 1,
+              "maximum": 1000
+            }
+          }
+        },
+        "output": {
+          "type": "object",
+          "required": [
+            "componentTables",
+            "durationMs",
+            "edges",
+            "generatedAt",
+            "nodes",
+            "notes",
+            "orphans",
+            "projectDir",
+            "statements",
+            "summary"
+          ],
+          "properties": {
+            "componentTables": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "component",
+                  "referenced",
+                  "tables"
+                ],
+                "properties": {
+                  "component": {
+                    "type": "string"
+                  },
+                  "referenced": {
+                    "type": "integer"
+                  },
+                  "tables": {
+                    "type": "integer"
+                  }
+                }
+              }
+            },
+            "durationMs": {
+              "type": "integer"
+            },
+            "edges": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "from",
+                  "kind",
+                  "to"
+                ],
+                "properties": {
+                  "detail": {
+                    "type": "string"
+                  },
+                  "from": {
+                    "type": "string"
+                  },
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "calls",
+                      "implements",
+                      "injects",
+                      "links",
+                      "maps",
+                      "reads",
+                      "renders",
+                      "writes"
+                    ]
+                  },
+                  "to": {
+                    "type": "string"
+                  }
+                }
+              }
+            },
+            "generatedAt": {
+              "type": "string"
+            },
+            "handover": {
+              "type": "object",
+              "required": [
+                "dbAccess",
+                "programs",
+                "screens"
+              ],
+              "properties": {
+                "dbAccess": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "C",
+                      "D",
+                      "R",
+                      "U",
+                      "table"
+                    ],
+                    "properties": {
+                      "C": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "D": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "R": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "U": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "table": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                },
+                "programs": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "controller",
+                      "daos",
+                      "mappers",
+                      "services"
+                    ],
+                    "properties": {
+                      "component": {
+                        "type": "string"
+                      },
+                      "controller": {
+                        "type": "string"
+                      },
+                      "daos": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "mappers": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "services": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                },
+                "screens": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "controller",
+                      "method",
+                      "url",
+                      "views"
+                    ],
+                    "properties": {
+                      "component": {
+                        "type": "string"
+                      },
+                      "controller": {
+                        "type": "string"
+                      },
+                      "method": {
+                        "type": "string"
+                      },
+                      "url": {
+                        "type": "string"
+                      },
+                      "views": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            "impact": {
+              "type": "object",
+              "required": [
+                "byType",
+                "direction",
+                "nodes",
+                "start"
+              ],
+              "properties": {
+                "byType": {
+                  "type": "object"
+                },
+                "direction": {
+                  "type": "string",
+                  "enum": [
+                    "both",
+                    "downstream",
+                    "upstream"
+                  ]
+                },
+                "nodes": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "distance",
+                      "node",
+                      "via"
+                    ],
+                    "properties": {
+                      "distance": {
+                        "type": "integer"
+                      },
+                      "node": {
+                        "type": "object",
+                        "required": [
+                          "id",
+                          "name",
+                          "type"
+                        ],
+                        "properties": {
+                          "component": {
+                            "type": "string"
+                          },
+                          "count": {
+                            "type": "integer"
+                          },
+                          "file": {
+                            "type": "string"
+                          },
+                          "files": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "id": {
+                            "type": "string"
+                          },
+                          "module": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "role": {
+                            "type": "string",
+                            "enum": [
+                              "controller",
+                              "dao",
+                              "mapper-interface",
+                              "other",
+                              "service",
+                              "service-impl"
+                            ]
+                          },
+                          "type": {
+                            "type": "string",
+                            "enum": [
+                              "class",
+                              "mapper",
+                              "table",
+                              "url",
+                              "view"
+                            ]
+                          }
+                        }
+                      },
+                      "via": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                },
+                "start": {
+                  "type": "object",
+                  "required": [
+                    "id",
+                    "name",
+                    "type"
+                  ],
+                  "properties": {
+                    "component": {
+                      "type": "string"
+                    },
+                    "count": {
+                      "type": "integer"
+                    },
+                    "file": {
+                      "type": "string"
+                    },
+                    "files": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "module": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "role": {
+                      "type": "string",
+                      "enum": [
+                        "controller",
+                        "dao",
+                        "mapper-interface",
+                        "other",
+                        "service",
+                        "service-impl"
+                      ]
+                    },
+                    "type": {
+                      "type": "string",
+                      "enum": [
+                        "class",
+                        "mapper",
+                        "table",
+                        "url",
+                        "view"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            "nodes": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "id",
+                  "name",
+                  "type"
+                ],
+                "properties": {
+                  "component": {
+                    "type": "string"
+                  },
+                  "count": {
+                    "type": "integer"
+                  },
+                  "file": {
+                    "type": "string"
+                  },
+                  "files": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "id": {
+                    "type": "string"
+                  },
+                  "module": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "role": {
+                    "type": "string",
+                    "enum": [
+                      "controller",
+                      "dao",
+                      "mapper-interface",
+                      "other",
+                      "service",
+                      "service-impl"
+                    ]
+                  },
+                  "type": {
+                    "type": "string",
+                    "enum": [
+                      "class",
+                      "mapper",
+                      "table",
+                      "url",
+                      "view"
+                    ]
+                  }
+                }
+              }
+            },
+            "notes": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "orphans": {
+              "type": "object",
+              "required": [
+                "controllersWithoutUrl",
+                "mappers",
+                "statements",
+                "unreferencedTables"
+              ],
+              "properties": {
+                "controllersWithoutUrl": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "mappers": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "statements": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "unreferencedTables": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
+            },
+            "projectDir": {
+              "type": "string"
+            },
+            "statements": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "file",
+                  "id",
+                  "kind",
+                  "line",
+                  "namespace",
+                  "tables",
+                  "unresolved"
+                ],
+                "properties": {
+                  "file": {
+                    "type": "string"
+                  },
+                  "id": {
+                    "type": "string"
+                  },
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "delete",
+                      "insert",
+                      "select",
+                      "update"
+                    ]
+                  },
+                  "line": {
+                    "type": "integer"
+                  },
+                  "namespace": {
+                    "type": "string"
+                  },
+                  "tables": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "unresolved": {
+                    "type": "integer"
+                  }
+                }
+              }
+            },
+            "summary": {
+              "type": "object",
+              "required": [
+                "classes",
+                "controllersWithoutUrl",
+                "files",
+                "mappers",
+                "modules",
+                "orphanMappers",
+                "orphanStatements",
+                "statements",
+                "tables",
+                "unreferencedTables",
+                "unresolvedRate",
+                "unresolvedStatements",
+                "unresolvedViews",
+                "urls",
+                "views"
+              ],
+              "properties": {
+                "classes": {
+                  "type": "object"
+                },
+                "controllersWithoutUrl": {
+                  "type": "integer"
+                },
+                "files": {
+                  "type": "object",
+                  "required": [
+                    "java",
+                    "mapperXml",
+                    "views"
+                  ],
+                  "properties": {
+                    "java": {
+                      "type": "integer"
+                    },
+                    "mapperXml": {
+                      "type": "integer"
+                    },
+                    "views": {
+                      "type": "integer"
+                    }
+                  }
+                },
+                "mappers": {
+                  "type": "integer"
+                },
+                "modules": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "orphanMappers": {
+                  "type": "integer"
+                },
+                "orphanStatements": {
+                  "type": "integer"
+                },
+                "statements": {
+                  "type": "integer"
+                },
+                "tables": {
+                  "type": "integer"
+                },
+                "unreferencedTables": {
+                  "type": "integer"
+                },
+                "unresolvedRate": {
+                  "type": "number"
+                },
+                "unresolvedStatements": {
+                  "type": "integer"
+                },
+                "unresolvedViews": {
+                  "type": "integer"
+                },
+                "urls": {
+                  "type": "integer"
+                },
+                "views": {
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
         "deprecated": {}
       },
       "migrate_egovframe_project": {
@@ -5897,10 +8908,13 @@
               "items": {
                 "type": "string",
                 "enum": [
+                  "access",
                   "assessment",
                   "build",
                   "dependencies",
                   "deploy",
+                  "map",
+                  "privacy",
                   "sbom",
                   "sbom-check",
                   "secure-coding"
@@ -6009,10 +9023,13 @@
                   "id": {
                     "type": "string",
                     "enum": [
+                      "access",
                       "assessment",
                       "build",
                       "dependencies",
                       "deploy",
+                      "map",
+                      "privacy",
                       "sbom",
                       "sbom-check",
                       "secure-coding"
@@ -6200,6 +9217,7 @@
                   "components",
                   "origin",
                   "osv",
+                  "otel",
                   "templates"
                 ]
               },
@@ -6264,6 +9282,7 @@
                       "components",
                       "origin",
                       "osv",
+                      "otel",
                       "template"
                     ]
                   },
@@ -6349,6 +9368,10 @@
             "projectDir"
           ],
           "properties": {
+            "compareChecks": {
+              "type": "boolean",
+              "default": false
+            },
             "components": {
               "type": "array",
               "items": {
@@ -6382,6 +9405,10 @@
             },
             "projectDir": {
               "type": "string"
+            },
+            "reapply": {
+              "type": "boolean",
+              "default": false
             },
             "sourceTag": {
               "type": "string",
@@ -6503,6 +9530,185 @@
                 }
               }
             },
+            "impact": {
+              "type": "object",
+              "required": [
+                "checks",
+                "durationMs",
+                "mode",
+                "scopeFiles",
+                "totals"
+              ],
+              "properties": {
+                "checks": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "after",
+                      "before",
+                      "check",
+                      "new",
+                      "newHigh",
+                      "newItems",
+                      "resolved",
+                      "resolvedHigh",
+                      "resolvedItems"
+                    ],
+                    "properties": {
+                      "after": {
+                        "type": "integer"
+                      },
+                      "before": {
+                        "type": "integer"
+                      },
+                      "check": {
+                        "type": "string",
+                        "enum": [
+                          "access",
+                          "consistency",
+                          "operations",
+                          "privacy",
+                          "secure"
+                        ]
+                      },
+                      "error": {
+                        "type": "string"
+                      },
+                      "new": {
+                        "type": "integer"
+                      },
+                      "newHigh": {
+                        "type": "integer"
+                      },
+                      "newItems": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "required": [
+                            "file",
+                            "fingerprint",
+                            "line",
+                            "rule",
+                            "severity"
+                          ],
+                          "properties": {
+                            "file": {
+                              "type": "string"
+                            },
+                            "fingerprint": {
+                              "type": "string"
+                            },
+                            "line": {
+                              "type": "integer"
+                            },
+                            "rule": {
+                              "type": "string"
+                            },
+                            "severity": {
+                              "type": "string",
+                              "enum": [
+                                "high",
+                                "low",
+                                "medium"
+                              ]
+                            }
+                          }
+                        }
+                      },
+                      "resolved": {
+                        "type": "integer"
+                      },
+                      "resolvedHigh": {
+                        "type": "integer"
+                      },
+                      "resolvedItems": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "required": [
+                            "file",
+                            "fingerprint",
+                            "line",
+                            "rule",
+                            "severity"
+                          ],
+                          "properties": {
+                            "file": {
+                              "type": "string"
+                            },
+                            "fingerprint": {
+                              "type": "string"
+                            },
+                            "line": {
+                              "type": "integer"
+                            },
+                            "rule": {
+                              "type": "string"
+                            },
+                            "severity": {
+                              "type": "string",
+                              "enum": [
+                                "high",
+                                "low",
+                                "medium"
+                              ]
+                            }
+                          }
+                        }
+                      },
+                      "unresolved": {
+                        "type": "object"
+                      }
+                    }
+                  }
+                },
+                "durationMs": {
+                  "type": "number"
+                },
+                "mode": {
+                  "type": "string",
+                  "enum": [
+                    "applied",
+                    "preview"
+                  ]
+                },
+                "scopeFiles": {
+                  "type": "integer"
+                },
+                "totals": {
+                  "type": "object",
+                  "required": [
+                    "after",
+                    "before",
+                    "new",
+                    "newHigh",
+                    "resolved",
+                    "resolvedHigh"
+                  ],
+                  "properties": {
+                    "after": {
+                      "type": "integer"
+                    },
+                    "before": {
+                      "type": "integer"
+                    },
+                    "new": {
+                      "type": "integer"
+                    },
+                    "newHigh": {
+                      "type": "integer"
+                    },
+                    "resolved": {
+                      "type": "integer"
+                    },
+                    "resolvedHigh": {
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            },
             "manifestUpdated": {
               "type": "boolean"
             },
@@ -6566,6 +9772,77 @@
             },
             "projectDir": {
               "type": "string"
+            },
+            "reapply": {
+              "type": "object",
+              "required": [
+                "absorbed",
+                "binary",
+                "conflicts",
+                "entries",
+                "errors",
+                "reapplied",
+                "reverted"
+              ],
+              "properties": {
+                "absorbed": {
+                  "type": "integer"
+                },
+                "binary": {
+                  "type": "integer"
+                },
+                "conflicts": {
+                  "type": "integer"
+                },
+                "entries": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "componentId",
+                      "conflicts",
+                      "path",
+                      "status"
+                    ],
+                    "properties": {
+                      "componentId": {
+                        "type": "string"
+                      },
+                      "conflicts": {
+                        "type": "integer"
+                      },
+                      "errors": {
+                        "type": "integer"
+                      },
+                      "path": {
+                        "type": "string"
+                      },
+                      "reverted": {
+                        "type": "boolean"
+                      },
+                      "status": {
+                        "type": "string",
+                        "enum": [
+                          "absorbed",
+                          "binary",
+                          "clean",
+                          "conflict",
+                          "error"
+                        ]
+                      }
+                    }
+                  }
+                },
+                "errors": {
+                  "type": "integer"
+                },
+                "reapplied": {
+                  "type": "integer"
+                },
+                "reverted": {
+                  "type": "integer"
+                }
+              }
             },
             "sourceEra": {
               "type": "string",
@@ -6687,6 +9964,10 @@
             "projectDir"
           ],
           "properties": {
+            "compareChecks": {
+              "type": "boolean",
+              "default": true
+            },
             "components": {
               "type": "array",
               "items": {
@@ -6707,6 +9988,10 @@
             },
             "projectDir": {
               "type": "string"
+            },
+            "reapply": {
+              "type": "boolean",
+              "default": false
             },
             "sourceTag": {
               "type": "string",
@@ -7168,6 +10453,173 @@
                 }
               ]
             },
+            "checks": {
+              "type": "object",
+              "required": [
+                "checks",
+                "durationMs",
+                "totals"
+              ],
+              "properties": {
+                "checks": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "after",
+                      "before",
+                      "check",
+                      "new",
+                      "newHigh",
+                      "newItems",
+                      "resolved",
+                      "resolvedHigh",
+                      "resolvedItems"
+                    ],
+                    "properties": {
+                      "after": {
+                        "type": "integer"
+                      },
+                      "before": {
+                        "type": "integer"
+                      },
+                      "check": {
+                        "type": "string",
+                        "enum": [
+                          "access",
+                          "consistency",
+                          "operations",
+                          "privacy",
+                          "secure"
+                        ]
+                      },
+                      "error": {
+                        "type": "string"
+                      },
+                      "new": {
+                        "type": "integer"
+                      },
+                      "newHigh": {
+                        "type": "integer"
+                      },
+                      "newItems": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "required": [
+                            "file",
+                            "fingerprint",
+                            "line",
+                            "rule",
+                            "severity"
+                          ],
+                          "properties": {
+                            "file": {
+                              "type": "string"
+                            },
+                            "fingerprint": {
+                              "type": "string"
+                            },
+                            "line": {
+                              "type": "integer"
+                            },
+                            "rule": {
+                              "type": "string"
+                            },
+                            "severity": {
+                              "type": "string",
+                              "enum": [
+                                "high",
+                                "low",
+                                "medium"
+                              ]
+                            }
+                          }
+                        }
+                      },
+                      "resolved": {
+                        "type": "integer"
+                      },
+                      "resolvedHigh": {
+                        "type": "integer"
+                      },
+                      "resolvedItems": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "required": [
+                            "file",
+                            "fingerprint",
+                            "line",
+                            "rule",
+                            "severity"
+                          ],
+                          "properties": {
+                            "file": {
+                              "type": "string"
+                            },
+                            "fingerprint": {
+                              "type": "string"
+                            },
+                            "line": {
+                              "type": "integer"
+                            },
+                            "rule": {
+                              "type": "string"
+                            },
+                            "severity": {
+                              "type": "string",
+                              "enum": [
+                                "high",
+                                "low",
+                                "medium"
+                              ]
+                            }
+                          }
+                        }
+                      },
+                      "unresolved": {
+                        "type": "object"
+                      }
+                    }
+                  }
+                },
+                "durationMs": {
+                  "type": "number"
+                },
+                "totals": {
+                  "type": "object",
+                  "required": [
+                    "after",
+                    "before",
+                    "new",
+                    "newHigh",
+                    "resolved",
+                    "resolvedHigh"
+                  ],
+                  "properties": {
+                    "after": {
+                      "type": "integer"
+                    },
+                    "before": {
+                      "type": "integer"
+                    },
+                    "new": {
+                      "type": "integer"
+                    },
+                    "newHigh": {
+                      "type": "integer"
+                    },
+                    "resolved": {
+                      "type": "integer"
+                    },
+                    "resolvedHigh": {
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            },
             "migrate": {
               "type": "object",
               "required": [
@@ -7255,6 +10707,33 @@
                     "string",
                     "null"
                   ]
+                },
+                "reapply": {
+                  "type": "object",
+                  "required": [
+                    "absorbed",
+                    "binary",
+                    "conflicts",
+                    "reapplied",
+                    "reverted"
+                  ],
+                  "properties": {
+                    "absorbed": {
+                      "type": "integer"
+                    },
+                    "binary": {
+                      "type": "integer"
+                    },
+                    "conflicts": {
+                      "type": "integer"
+                    },
+                    "reapplied": {
+                      "type": "integer"
+                    },
+                    "reverted": {
+                      "type": "integer"
+                    }
+                  }
                 },
                 "worklist": {
                   "type": "integer"
@@ -7448,6 +10927,478 @@
         "output": null,
         "deprecated": {}
       },
+      "summarize_egovframe_portfolio": {
+        "input": {
+          "type": "object",
+          "required": [
+            "inputs"
+          ],
+          "properties": {
+            "format": {
+              "type": "string",
+              "enum": [
+                "csv",
+                "json",
+                "markdown"
+              ],
+              "default": "markdown"
+            },
+            "inputs": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "minItems": 1,
+              "maxItems": 500
+            },
+            "jobs": {
+              "type": "integer",
+              "default": 2,
+              "minimum": 1,
+              "maximum": 8
+            },
+            "offline": {
+              "type": "boolean",
+              "default": true
+            },
+            "only": {
+              "type": "string"
+            },
+            "org": {
+              "type": "string",
+              "maxLength": 100
+            },
+            "outputDir": {
+              "type": "string"
+            },
+            "ownerMap": {
+              "type": "string"
+            },
+            "previous": {
+              "type": "string"
+            },
+            "rulePacks": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 10
+            },
+            "run": {
+              "type": "boolean",
+              "default": true
+            },
+            "sort": {
+              "type": "string",
+              "enum": [
+                "migration",
+                "name",
+                "operations",
+                "supplyChain",
+                "vulnerabilities"
+              ],
+              "default": "name"
+            },
+            "topN": {
+              "type": "integer",
+              "default": 10,
+              "minimum": 1,
+              "maximum": 100
+            }
+          }
+        },
+        "output": {
+          "type": "object",
+          "required": [
+            "filter",
+            "generatedAt",
+            "notes",
+            "org",
+            "previous",
+            "rows",
+            "summary",
+            "top"
+          ],
+          "properties": {
+            "filter": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "generatedAt": {
+              "type": "string"
+            },
+            "notes": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "org": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "previous": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "required": [
+                    "generatedAt",
+                    "path",
+                    "removed"
+                  ],
+                  "properties": {
+                    "generatedAt": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "path": {
+                      "type": "string"
+                    },
+                    "removed": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "rows": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "assessedAt",
+                  "buildSystem",
+                  "components",
+                  "era",
+                  "input",
+                  "manual",
+                  "migration",
+                  "name",
+                  "operations",
+                  "outdated",
+                  "rteVersion",
+                  "secureHigh",
+                  "secureMedium",
+                  "source",
+                  "supplyChain",
+                  "vulnerabilityIds",
+                  "vulnerableDependencies"
+                ],
+                "properties": {
+                  "assessedAt": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "buildSystem": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "change": {
+                    "type": "object",
+                    "properties": {
+                      "migration": {
+                        "type": "string"
+                      },
+                      "new": {
+                        "type": "boolean"
+                      },
+                      "operations": {
+                        "type": "string"
+                      },
+                      "supplyChain": {
+                        "type": "string"
+                      },
+                      "vulnerabilityIds": {
+                        "type": "integer"
+                      }
+                    }
+                  },
+                  "components": {
+                    "anyOf": [
+                      {
+                        "type": "integer"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "era": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "error": {
+                    "type": "string"
+                  },
+                  "input": {
+                    "type": "string"
+                  },
+                  "manual": {
+                    "anyOf": [
+                      {
+                        "type": "integer"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "migration": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "operations": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "outdated": {
+                    "anyOf": [
+                      {
+                        "type": "integer"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "owner": {
+                    "type": "string"
+                  },
+                  "rteVersion": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "secureHigh": {
+                    "anyOf": [
+                      {
+                        "type": "integer"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "secureMedium": {
+                    "anyOf": [
+                      {
+                        "type": "integer"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "source": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "enum": [
+                          "ci-artifact",
+                          "delivery",
+                          "project"
+                        ]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "supplyChain": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "vulnerabilityIds": {
+                    "anyOf": [
+                      {
+                        "type": "integer"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "vulnerableDependencies": {
+                    "anyOf": [
+                      {
+                        "type": "integer"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                }
+              }
+            },
+            "summary": {
+              "type": "object",
+              "required": [
+                "bySource",
+                "era",
+                "failed",
+                "migration",
+                "operations",
+                "projects",
+                "secureHigh",
+                "supplyChain",
+                "vulnerabilityIds",
+                "vulnerableProjects"
+              ],
+              "properties": {
+                "bySource": {
+                  "type": "object"
+                },
+                "era": {
+                  "type": "object"
+                },
+                "failed": {
+                  "type": "integer"
+                },
+                "migration": {
+                  "type": "object"
+                },
+                "operations": {
+                  "type": "object"
+                },
+                "projects": {
+                  "type": "integer"
+                },
+                "secureHigh": {
+                  "type": "integer"
+                },
+                "supplyChain": {
+                  "type": "object"
+                },
+                "vulnerabilityIds": {
+                  "type": "integer"
+                },
+                "vulnerableProjects": {
+                  "type": "integer"
+                }
+              }
+            },
+            "top": {
+              "type": "object",
+              "required": [
+                "operationsRules",
+                "secureRules",
+                "vulnerableCoordinates"
+              ],
+              "properties": {
+                "operationsRules": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "projects",
+                      "rule",
+                      "title"
+                    ],
+                    "properties": {
+                      "projects": {
+                        "type": "integer"
+                      },
+                      "rule": {
+                        "type": "string"
+                      },
+                      "title": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                },
+                "secureRules": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "findings",
+                      "guideItem",
+                      "projects",
+                      "rule"
+                    ],
+                    "properties": {
+                      "findings": {
+                        "type": "integer"
+                      },
+                      "guideItem": {
+                        "type": "string"
+                      },
+                      "projects": {
+                        "type": "integer"
+                      },
+                      "rule": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                },
+                "vulnerableCoordinates": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "dependency",
+                      "ids",
+                      "projects"
+                    ],
+                    "properties": {
+                      "dependency": {
+                        "type": "string"
+                      },
+                      "ids": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "projects": {
+                        "type": "integer"
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            "written": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "deprecated": {}
+      },
       "sync_egovframe_catalog": {
         "input": {
           "type": "object",
@@ -7525,6 +11476,10 @@
             "projectDir"
           ],
           "properties": {
+            "compareChecks": {
+              "type": "boolean",
+              "default": false
+            },
             "components": {
               "type": "array",
               "items": {
@@ -7541,6 +11496,20 @@
             },
             "projectDir": {
               "type": "string"
+            },
+            "reapply": {
+              "type": "boolean",
+              "default": false
+            },
+            "timeoutMs": {
+              "type": "integer",
+              "default": 300000,
+              "minimum": 10000,
+              "maximum": 1800000
+            },
+            "verify": {
+              "type": "boolean",
+              "default": false
             }
           }
         },
@@ -7554,8 +11523,30 @@
             "projectDir"
           ],
           "properties": {
+            "baselinePath": {
+              "type": "string"
+            },
+            "consistency": {
+              "type": "boolean",
+              "default": true
+            },
+            "mapper": {
+              "type": "boolean",
+              "default": true
+            },
+            "maxIssues": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 5000
+            },
             "projectDir": {
               "type": "string"
+            },
+            "topN": {
+              "type": "integer",
+              "default": 20,
+              "minimum": 1,
+              "maximum": 500
             }
           }
         },
@@ -7627,6 +11618,162 @@
                 }
               }
             },
+            "consistency": {
+              "type": "object",
+              "required": [
+                "durationMs",
+                "issues",
+                "notes",
+                "summary",
+                "truncated"
+              ],
+              "properties": {
+                "baseline": {
+                  "type": "object",
+                  "required": [
+                    "findings",
+                    "path",
+                    "resolved"
+                  ],
+                  "properties": {
+                    "findings": {
+                      "type": "integer"
+                    },
+                    "path": {
+                      "type": "string"
+                    },
+                    "resolved": {
+                      "type": "integer"
+                    }
+                  }
+                },
+                "durationMs": {
+                  "type": "integer"
+                },
+                "issues": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "file",
+                      "fix",
+                      "kind",
+                      "line",
+                      "message",
+                      "severity",
+                      "subject"
+                    ],
+                    "properties": {
+                      "file": {
+                        "type": "string"
+                      },
+                      "fingerprint": {
+                        "type": "string"
+                      },
+                      "fix": {
+                        "type": "string"
+                      },
+                      "isNew": {
+                        "type": "boolean"
+                      },
+                      "kind": {
+                        "type": "string",
+                        "enum": [
+                          "count-condition-mismatch",
+                          "length-exceeds-column",
+                          "maxlength-exceeds-size"
+                        ]
+                      },
+                      "line": {
+                        "type": "integer"
+                      },
+                      "message": {
+                        "type": "string"
+                      },
+                      "severity": {
+                        "type": "string",
+                        "enum": [
+                          "error",
+                          "warning"
+                        ]
+                      },
+                      "subject": {
+                        "type": "string"
+                      },
+                      "variants": {
+                        "type": "integer"
+                      }
+                    }
+                  }
+                },
+                "notes": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "summary": {
+                  "type": "object",
+                  "required": [
+                    "byKind",
+                    "columnsWithLength",
+                    "countPairs",
+                    "errors",
+                    "fieldsLinked",
+                    "mapperFiles",
+                    "maxlengthInputs",
+                    "pairsCompared",
+                    "sizedFields",
+                    "warnings"
+                  ],
+                  "properties": {
+                    "byKind": {
+                      "type": "object"
+                    },
+                    "columnsWithLength": {
+                      "type": "integer"
+                    },
+                    "countPairs": {
+                      "type": "integer"
+                    },
+                    "errors": {
+                      "type": "integer"
+                    },
+                    "fieldsLinked": {
+                      "type": "integer"
+                    },
+                    "mapperFiles": {
+                      "type": "integer"
+                    },
+                    "maxlengthInputs": {
+                      "type": "integer"
+                    },
+                    "new": {
+                      "anyOf": [
+                        {
+                          "type": "integer"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "pairsCompared": {
+                      "type": "integer"
+                    },
+                    "sizedFields": {
+                      "type": "integer"
+                    },
+                    "warnings": {
+                      "type": "integer"
+                    }
+                  }
+                },
+                "truncated": {
+                  "type": "boolean"
+                }
+              }
+            },
             "dbScriptDirs": {
               "type": "array",
               "items": {
@@ -7641,6 +11788,174 @@
             },
             "manifestFound": {
               "type": "boolean"
+            },
+            "mapper": {
+              "type": "object",
+              "required": [
+                "counts",
+                "dbType",
+                "issues",
+                "notes",
+                "summary"
+              ],
+              "properties": {
+                "baseline": {
+                  "type": "object",
+                  "required": [
+                    "findings",
+                    "path",
+                    "resolved"
+                  ],
+                  "properties": {
+                    "findings": {
+                      "type": "integer"
+                    },
+                    "path": {
+                      "type": "string"
+                    },
+                    "resolved": {
+                      "type": "integer"
+                    }
+                  }
+                },
+                "counts": {
+                  "type": "object",
+                  "required": [
+                    "dynamicCalls",
+                    "interfaceMethods",
+                    "mapperFiles",
+                    "namespaces",
+                    "statements",
+                    "stringCalls"
+                  ],
+                  "properties": {
+                    "dynamicCalls": {
+                      "type": "integer"
+                    },
+                    "interfaceMethods": {
+                      "type": "integer"
+                    },
+                    "mapperFiles": {
+                      "type": "integer"
+                    },
+                    "namespaces": {
+                      "type": "integer"
+                    },
+                    "statements": {
+                      "type": "integer"
+                    },
+                    "stringCalls": {
+                      "type": "integer"
+                    }
+                  }
+                },
+                "dbType": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "issues": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "file",
+                      "kind",
+                      "line",
+                      "message",
+                      "ref",
+                      "severity"
+                    ],
+                    "properties": {
+                      "candidates": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "file": {
+                        "type": "string"
+                      },
+                      "fingerprint": {
+                        "type": "string"
+                      },
+                      "isNew": {
+                        "type": "boolean"
+                      },
+                      "kind": {
+                        "type": "string"
+                      },
+                      "line": {
+                        "type": "integer"
+                      },
+                      "message": {
+                        "type": "string"
+                      },
+                      "ref": {
+                        "type": "string"
+                      },
+                      "severity": {
+                        "type": "string",
+                        "enum": [
+                          "error",
+                          "warning"
+                        ]
+                      }
+                    }
+                  }
+                },
+                "notes": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "summary": {
+                  "type": "object",
+                  "required": [
+                    "byKind",
+                    "dynamicMatched",
+                    "errors",
+                    "missing",
+                    "variantGaps",
+                    "warnings"
+                  ],
+                  "properties": {
+                    "byKind": {
+                      "type": "object"
+                    },
+                    "dynamicMatched": {
+                      "type": "integer"
+                    },
+                    "errors": {
+                      "type": "integer"
+                    },
+                    "missing": {
+                      "type": "integer"
+                    },
+                    "new": {
+                      "anyOf": [
+                        {
+                          "type": "integer"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "variantGaps": {
+                      "type": "integer"
+                    },
+                    "warnings": {
+                      "type": "integer"
+                    }
+                  }
+                },
+                "truncated": {
+                  "type": "boolean"
+                }
+              }
             },
             "ok": {
               "type": "boolean"
@@ -7912,17 +12227,24 @@
     },
     "cli": {
       "commands": {
+        "access": "check_egovframe_access",
         "assess": "generate_egovframe_report",
         "bundle": "prepare_egovframe_offline_bundle",
         "check": "check_egovframe_dependencies",
         "db": "prepare_egovframe_database",
         "deliver": "prepare_egovframe_delivery",
         "diagnose": "diagnose_egovframe_project",
+        "externalize": "externalize_egovframe_config",
         "fix": "fix_egovframe_secure_coding",
         "fix-deps": "fix_egovframe_dependencies",
+        "map": "map_egovframe_project",
         "migrate": "migrate_egovframe_project",
         "network": "diagnose_egovframe_network",
+        "ops": "check_egovframe_operations",
+        "portfolio": "summarize_egovframe_portfolio",
+        "privacy": "check_egovframe_privacy",
         "rehearse": "rehearse_egovframe_migration",
+        "rules": "list_egovframe_rules",
         "sbom": "generate_egovframe_sbom",
         "sbom-check": "check_egovframe_sbom",
         "secure": "check_egovframe_secure_coding",
@@ -7942,7 +12264,8 @@
       "EGOVFRAME_CACHE_DIR",
       "EGOVFRAME_LANG",
       "EGOVFRAME_MAVEN_MIRROR",
-      "EGOVFRAME_OFFLINE_BUNDLE"
+      "EGOVFRAME_OFFLINE_BUNDLE",
+      "EGOVFRAME_RULE_PACKS"
     ],
     "node": ">=22"
   }

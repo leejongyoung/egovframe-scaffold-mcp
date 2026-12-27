@@ -27,7 +27,7 @@ for (const [bad, re] of [["nope", /알 수 없는 지표/], ["supplyChain", /등
   let msg = ""; try { parseFailOn(bad, ["supplyChain", "manual"], ["supplyChain"]); } catch (e) { msg = e.message; }
   assert(re.test(msg), `parseFailOn 거부: ${bad}`);
 }
-assert(Object.keys(CLI_COMMANDS).join(",") === "assess,check,sbom,sbom-check,secure,fix,fix-deps,db,startup,rehearse,bundle,deliver,migrate,validate,diagnose,network" && cliUsage().includes("종료 코드: 0 통과 · 2 --fail-on 기준 초과 · 3 실행 실패 · 64 사용법 오류") && cliUsage().includes("sbom-check SBOM 점검"), "명령 16종(v1.11 startup·v1.10 db·v1.9 fix-deps·v0.40 sbom-check·v0.41 rehearse·v0.42 bundle·v0.44 secure·v1.1 deliver)·사용법");
+assert(Object.keys(CLI_COMMANDS).join(",") === "assess,check,sbom,sbom-check,secure,fix,fix-deps,db,startup,externalize,portfolio,ops,privacy,access,rules,map,rehearse,bundle,deliver,migrate,validate,diagnose,network" && cliUsage().includes("종료 코드: 0 통과 · 2 --fail-on 기준 초과 · 3 실행 실패 · 64 사용법 오류") && cliUsage().includes("sbom-check SBOM 점검"), "명령 16종(v1.11 startup·v1.10 db·v1.9 fix-deps·v0.40 sbom-check·v0.41 rehearse·v0.42 bundle·v0.44 secure·v1.1 deliver)·사용법");
 
 // ── runCli (같은 프로세스) ────────────────────────────────
 const proj = mkdtempSync(path.join(tmpdir(), "egovcli-"));
@@ -92,6 +92,20 @@ const a = spawnSync(process.execPath, [entry, "assess", "--project", proj, "--fa
 assert(a.status === 2 && a.stdout.includes("전환 준비도 평가서") && a.stderr.includes("fail-on supplyChain:A: 초과"), `프로세스: assess --fail-on supplyChain:A → 2 (${a.status})`);
 const u = spawnSync(process.execPath, [entry, "nope"], { encoding: "utf8" });
 assert(u.status === 64, "프로세스: 알 수 없는 명령 → 64");
+
+// v1.19: 도구 호출 제한 — 기본 30분(SDK 기본 60초는 Maven 을 부르는 도구에 짧음), EGOVFRAME_CLI_TIMEOUT_MS 로 조정
+{
+  const err = [];
+  const code = await runCli(["network"], { cwd: proj, env: { EGOVFRAME_CLI_TIMEOUT_MS: "1" }, stdout: () => {}, stderr: (s) => err.push(s) });
+  assert(code === CLI_EXIT.error && /timed out/i.test(err.join("")), `EGOVFRAME_CLI_TIMEOUT_MS=1 이면 도구 호출이 제한에 걸림(설정이 전달됨) (${code}: ${err.join("").trim().slice(0, 80)})`);
+}
+
+// env 없는 io(라이브러리 호출자 — delivery-live 등)도 그대로 동작
+{
+  const out = [];
+  const code = await runCli(["validate", "--project", ".", "--json"], { cwd: proj, stdout: (s) => out.push(s), stderr: () => {} });
+  assert(code === 0 && JSON.parse(out.join("")).projectDir === proj, `io.env 없이도 도구 호출(기본 제한) (${code})`);
+}
 
 rmSync(proj, { recursive: true, force: true });
 if (process.exitCode) console.error(`cli FAIL (${n} assertions)`); else console.log(`cli OK (${n} assertions)`);

@@ -2,6 +2,7 @@
 import { McpServer, ResourceTemplate } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import * as fs from "node:fs";
+import * as path from "node:path";
 import { CRUD_JAVA_TYPES, CRUD_PROFILES, generateCrud } from "./crud.js";
 import { enforceAllowedRoots } from "./allowed-roots.js";
 import { runBuild } from "./build-runner.js";
@@ -19,11 +20,15 @@ import { diagnoseProject } from "./diagnose.js";
 import { generateProjectReport } from "./report.js";
 import { upgradeProject } from "./upgrade.js";
 import { explainComponent } from "./explain.js";
-import { CI_BUNDLE_PATH_RE, CI_FAIL_ON_RE, CI_JDK_RE, CI_NPM_REGISTRY_RE, CI_SUPPLIER_RE, generateCiConfig } from "./ci-config.js";
+import { CI_BUNDLE_PATH_RE, CI_RULE_PACKS_RE, CI_FAIL_ON_RE, CI_JDK_RE, CI_NPM_REGISTRY_RE, CI_SUPPLIER_RE, CI_BASELINE_DIR_RE, generateCiConfig } from "./ci-config.js";
 import { loadTemplateCatalog, syncTemplateCatalog } from "./template-catalog.js";
 import { renderCatalogDriftLines } from "./catalog-drift.js";
 import { CONFIG_FORMATS, describeConfigTemplates, generateConfig, loadConfigCatalog } from "./config-generator.js";
-import { applyUpdate, isUpdateTarget, renderUpdateMarkdown, updateProject, verifyUpdate } from "./update.js";
+import { renderMapperCheckMarkdown } from "./mapper-check.js";
+import { renderConsistencyMarkdown } from "./consistency.js";
+import { checkPrivacy, renderPrivacyCsv, renderPrivacyMarkdown } from "./privacy.js";
+import { checkAccess, renderAccessCsv, renderAccessMarkdown } from "./access.js";
+import { applyUpdate, isUpdateTarget, loadUpdateRules, renderUpdateMarkdown, updateProject, verifyUpdate } from "./update.js";
 import { applyMigration, loadMigrationRules, migrateProject, renderMigrationApplyMarkdown, renderMigrationMarkdown, renderMigrationVerifyMarkdown, verifyMigration, type MigrateResult } from "./migrate.js";
 import { checkDependencies, loadDependencyBaseline, renderDependencyMarkdown } from "./dependencies.js";
 import { NETWORK_HOSTS, diagnoseNetwork, renderNetworkMarkdown } from "./network.js";
@@ -35,8 +40,14 @@ import { FIXABLE_RULES, fixSecureCoding, renderSecureFixMarkdown } from "./secur
 import { DEPS_FIX_KINDS, fixDependencies, renderDepsFixMarkdown } from "./deps-fix.js";
 import { DATABASE_TYPES, prepareDatabase, renderDatabaseMarkdown } from "./database.js";
 import { verifyStartup, renderStartupMarkdown } from "./startup.js";
+import { externalizeConfig, renderExternalizeMarkdown } from "./externalize.js";
+import { buildProjectMap, handoverTables, renderMermaid, renderProjectMapMarkdown } from "./project-map.js";
+import { checkOperations, renderOperationsMarkdown, loadOperationsRules } from "./operations.js";
+import { listRules, renderRuleListMarkdown, RULE_PACK_SECTIONS } from "./rule-packs.js";
+import { summarizePortfolio, renderPortfolioMarkdown, renderPortfolioCsv } from "./portfolio.js";
 import { DEPLOY_HOST_RE, DEPLOY_IMAGE_RE, DEPLOY_IMAGE_REGISTRY_RE, generateDeploy, renderDeployMarkdown } from "./deploy.js";
 import { rehearseMigration, renderRehearsalMarkdown } from "./rehearse.js";
+import { renderImpactLines } from "./check-compare.js";
 import { prepareEgovframeOfflineBundle } from "./offline-bundle-plan.js";
 import { renderBundleMarkdown } from "./offline-bundle.js";
 import { flushProgress, progressFromExtra } from "./progress.js";
@@ -114,15 +125,16 @@ export function buildServer(opts: { lang?: "ko" | "en" } = {}): McpServer {
     "create_egovframe_project",
     { title: t("create_egovframe_project"), description: d("create_egovframe_project", "전자정부 표준프레임워크 공식 템플릿으로 새 프로젝트 골격을 생성합니다. " +
       "공식 GitHub 템플릿을 내려받아 projectName/groupId/DB 타입을 적용합니다. " +
-      "dryRun=true로 먼저 미리보기할 수 있습니다. alignParent=true 면 생성 직후 5.x parent·RTE 버전을 최신 5.0.x 로 맞춥니다(공식 Initializr 템플릿은 parent 5.0.0·5.0.1)."), inputSchema: {
+      "dryRun=true로 먼저 미리보기할 수 있습니다. 템플릿은 고정 커밋·지문으로 받으며 지금의 고정 지점은 표준프레임워크 5.1.0 입니다(응답에 커밋·버전 표시). rteVersion 으로 5.0.x 를 고르면 저장소 템플릿은 5.1.0 갱신 전의 고정 커밋을 받아 그 버전으로 맞추고, 5.1.0 판만 있는 zip 템플릿은 오류로 알립니다. alignParent=true 는 pom 의 5.x parent·RTE 버전을 권장 버전까지 올립니다(내리지는 않음)."), inputSchema: {
       projectName: z.string().describe("프로젝트명(artifactId). 소문자·숫자·하이픈, 예: my-egov-app"),
       groupId: z.string().describe("자바 groupId. 예: egovframework.example"),
       database: z.enum(DB_TYPES).default("hsql").describe("DB 타입 (템플릿 지원: hsql|mysql|oracle|altibase|tibero)"),
       template: z.enum(Object.keys(TEMPLATES) as [string, ...string[]]).default("simple-backend").describe("템플릿 종류"),
       outputDir: z.string().describe("프로젝트를 생성할 상위 디렉터리(절대경로 권장)"),
-      ref: z.string().optional().describe("내려받을 브랜치/태그(미지정 시 템플릿 기본 브랜치). 예: main, v4.3.0"),
+      ref: z.string().optional().describe("내려받을 브랜치/태그/커밋. 미지정 시 이 서버 버전이 고정한 커밋(저장소 템플릿, v1.26.2)·고정 지문(zip 템플릿) — 같은 버전은 항상 같은 템플릿을 받습니다. upstream 최신을 받으려면 main"),
       dryRun: z.boolean().default(false).describe("true면 디스크에 쓰지 않고 생성 예정 내용만 미리보기"),
       alignParent: z.boolean().default(false).describe("true면 생성 직후 pom 의 5.x parent·RTE 버전을 최신 5.0.x(공식 parent 기준)로 맞춤. 기본 false = 공식 템플릿 그대로(Initializr 템플릿은 parent 5.0.0·5.0.1)"),
+      rteVersion: z.enum(loadUpdateRules().versions as [string, ...string[]]).optional().describe("만들 프로젝트의 표준프레임워크 버전. 템플릿의 고정 버전(5.1.0)보다 낮으면 그 버전의 고정 커밋을 받고(저장소 템플릿만), pom 의 5.x parent·RTE 버전을 이 버전까지 올림. 미지정이면 템플릿 그대로"),
     }, annotations: toolAnnotations("create_egovframe_project") },
     async (args) => {
       enforceAllowedRoots(args);
@@ -154,7 +166,7 @@ export function buildServer(opts: { lang?: "ko" | "en" } = {}): McpServer {
       enforceAllowedRoots(args);
       const result = await syncCatalog(args as CatalogSyncOptions);
       const text = [
-        result.upToDate ? "✅ 공통컴포넌트 카탈로그가 고정 upstream과 일치합니다." : "⚠️ 공통컴포넌트 upstream 변경이 감지됐습니다.",
+        result.tagMoved ? `⚠️ upstream 이 ${result.tagMoved.tag} 태그를 옮겼습니다 — 카탈로그 고정 커밋의 아카이브는 그대로 유효합니다.` : result.upToDate ? "✅ 공통컴포넌트 카탈로그가 고정 upstream과 일치합니다." : "⚠️ 공통컴포넌트 upstream 변경이 감지됐습니다.",
         `- 저장소: ${result.repository}`,
         `- 요청 ref: ${result.requestedRef}`,
         `- resolved commit: ${result.resolvedCommit}`,
@@ -170,7 +182,7 @@ export function buildServer(opts: { lang?: "ko" | "en" } = {}): McpServer {
 
   server.registerTool(
     "sync_egovframe_templates",
-    { title: t("sync_egovframe_templates"), description: d("sync_egovframe_templates", "공식 프로젝트 템플릿 통합 카탈로그(Initializr·MCP·Development)를 upstream 과 대조해 추가·삭제·변경과 MCP 커버리지 격차를 보고하고, 동봉한 5.x 전환 규칙·의존성 기준 카탈로그의 drift(egovframe-runtime·공통컴포넌트의 새 태그, 공식 parent 의 새 버전, 고정 pom sha256 변화)도 함께 보고합니다. 파일은 고치지 않습니다."), inputSchema: {
+    { title: t("sync_egovframe_templates"), description: d("sync_egovframe_templates", "공식 프로젝트 템플릿 통합 카탈로그(Initializr·MCP·Development)를 upstream 과 대조해 추가·삭제·변경과 MCP 커버리지 격차를 보고하고, 동봉한 5.x 전환 규칙·의존성 기준 카탈로그의 drift(egovframe-runtime·공통컴포넌트의 새 태그·옮겨진 태그, 공식 parent 의 새 버전, 고정 pom sha256 변화)와 저장소 템플릿의 고정 커밋 뒤 upstream 변화(새 커밋 수·표준프레임워크 버전)도 함께 보고합니다. 파일은 고치지 않습니다."), inputSchema: {
       ref: z.string().optional().describe("확인할 Initializr 저장소의 브랜치·태그·commit. 미지정 시 고정 카탈로그의 branch 사용"),
     }, annotations: toolAnnotations("sync_egovframe_templates") },
     async (args) => {
@@ -207,6 +219,13 @@ export function buildServer(opts: { lang?: "ko" | "en" } = {}): McpServer {
             ? `  - ${d.template}: 확인 실패 (${d.error})`
             : `  - ${d.template}: sha256 ${d.pinnedSha256.slice(0, 12)}… → ${d.upstreamSha256} (${d.pinnedBytes} → ${d.upstreamBytes} bytes)`,
         ),
+        `- 저장소 템플릿 고정 커밋: ${result.repositories.length}종 대조, upstream 이 움직인 것 ${result.repositories.filter((r) => r.moved).length}종`,
+        ...result.repositories.filter((r) => r.moved !== false).map((r) =>
+          r.moved === null
+            ? `  - ${r.template}: 확인 실패 (${r.error ?? "알 수 없음"})`
+            : `  - ${r.template}: 고정 ${r.pinnedCommit.slice(0, 7)}${r.pinnedRteVersion ? `(${r.pinnedRteVersion})` : ""} → upstream ${r.headCommit!.slice(0, 7)}${r.headRteVersion ? `(${r.headRteVersion})` : ""}${r.newCommits !== null ? ` · 새 커밋 ${r.newCommits}개` : ""}${r.pinReachable === false ? " · ⚠️ 고정 커밋이 이력에 없음" : ""}`,
+        ),
+        ...(result.initializr.pinnedCommit ? [`- Initializr 고정 커밋 ${result.initializr.pinnedCommit.slice(0, 7)}: ${result.initializr.moved === null ? "확인 실패" : result.initializr.moved ? `upstream ${result.initializr.headCommit!.slice(0, 7)} 로 움직임` : "upstream 과 같음"}${result.initializr.pinReachable === false ? " · ⚠️ 고정 커밋을 받을 수 없음(이력 재작성)" : ""}`] : []),
         ...result.warnings.map((warning) => `- 경고: ${warning}`),
         ...(result.catalogs ? ["", "규칙·의존성 기준 카탈로그 drift:", ...renderCatalogDriftLines(result.catalogs)] : []),
       ].join("\n");
@@ -343,14 +362,20 @@ export function buildServer(opts: { lang?: "ko" | "en" } = {}): McpServer {
 
   server.registerTool(
     "validate_egovframe_project",
-    { title: t("validate_egovframe_project"), description: d("validate_egovframe_project", "조립된 프로젝트의 무결성을 진단합니다: 설치 매니페스트 기준 파일 존재 확인, Globals.DbType과 복사된 DB 스크립트 일치 확인."), inputSchema: {
+    { title: t("validate_egovframe_project"), description: d("validate_egovframe_project", "조립된 프로젝트의 무결성을 진단합니다: 설치 매니페스트 기준 파일 존재 확인, Globals.DbType과 복사된 DB 스크립트 일치 확인, 매퍼·DAO 정합성(v1.19 — DAO 의 문자열 ID·Mapper 인터페이스 메서드가 가리키는 문장이 XML 에 없는 곳과 비슷한 이름 후보, DB 별 매퍼 사이 문장 차이, include·resultMap 대상 없음, id 중복. 컴파일·기동으로 잡히지 않고 그 화면을 누를 때 실패하는 결함). v1.25: 화면–쿼리–DB 정합성(consistency) — 목록과 건수 쿼리의 검색조건 차이, 화면 maxlength·VO @Size·DDL 컬럼 길이 불일치를 함께 봅니다."), inputSchema: {
       projectDir: z.string().describe("검증할 프로젝트 디렉터리"),
+      mapper: z.boolean().default(true).describe("매퍼·DAO 정합성 검사(v1.19): DAO 의 문자열 ID 호출·Mapper 인터페이스 메서드가 가리키는 문장이 XML 에 없는 곳, DB 별 매퍼 사이 문장 차이, include·resultMap 대상 없음, 같은 DB 로 올라가는 파일 사이 id 중복. 결과는 mapper 에 따로 — ok(조립 무결성)에는 넣지 않음, CI 게이트는 --fail-on mapperErrors>0"),
+      consistency: z.boolean().default(true).describe("화면–쿼리–DB 정합성 검사(v1.25): 목록·건수 쿼리 쌍(selectXList ↔ …Cnt)의 동적 검색조건 차이(페이지 수 불일치), JSP maxlength·VO @Size·DDL 컬럼 길이의 불일치(저장 때 잘림·오류). ok 판정에는 넣지 않음"),
+      baselinePath: z.string().optional().describe("v1.26: 이 도구의 이전 결과(format=json 출력·CLI --json-out, 프로젝트 상대 경로) — 항목마다 isNew, mapper·consistency 요약에 new(새 항목 수)·해결 건수. 지문은 줄 번호가 아닌 대상(문장 ID·VO 필드)이라 줄이 밀려도 같은 항목. CI 게이트는 --fail-on new>0"),
+      maxIssues: z.number().int().min(1).max(5000).optional().describe("v1.26: 구조화 출력에 담을 매퍼·정합성 항목 수(기본 200) — 기준선으로 쓸 결과는 잘리지 않게 넉넉히"),
+      topN: z.number().int().min(1).max(500).default(20).describe("Markdown 에 보일 매퍼·정합성 항목 수(구조화 출력은 최대 200)"),
     }, outputSchema: OUTPUT_SCHEMAS.validate_egovframe_project.shape, annotations: toolAnnotations("validate_egovframe_project") },
     async (args) => {
       enforceAllowedRoots(args);
-      const r = await validateProject(args as { projectDir: string });
+      const { topN, ...vopts } = args as { projectDir: string; mapper?: boolean; consistency?: boolean; topN?: number; baselinePath?: string; maxIssues?: number };
+      const r = await validateProject(vopts);
       const text = [
-        r.ok ? `✅ 검증 통과: ${r.projectDir}` : `⚠️ 경고 ${r.warnings.length}건: ${r.projectDir}`,
+        `${r.ok ? `✅ 검증 통과: ${r.projectDir}` : `⚠️ 경고 ${r.warnings.length}건: ${r.projectDir}`}${r.mapper?.summary.errors ? ` · 매퍼 오류 ${r.mapper.summary.errors}건(아래)` : ""}${r.consistency?.summary.errors ? ` · 정합성 오류 ${r.consistency.summary.errors}건(아래)` : ""}`,
         `- 매니페스트: ${r.manifestFound ? "있음" : "없음"}`,
         ...(r.components.length
           ? [`- 설치 컴포넌트:`, ...r.components.map((c) => `  · ${c.id}: ${c.files}개 파일${c.missing ? ` (누락 ${c.missing}개: ${c.missingSamples.join(", ")})` : " (정상)"}`)]
@@ -360,6 +385,8 @@ export function buildServer(opts: { lang?: "ko" | "en" } = {}): McpServer {
           ? ["- AI 실행 전제 진단:", ...r.aiChecks.map((c) => `  ${c.exists ? "✓" : "✗"} ${c.note}: ${c.file}${c.exists ? "" : " (준비 필요)"}`)]
           : []),
         ...(r.warnings.length ? ["", "경고:", ...r.warnings.map((w) => `  ! ${w}`)] : []),
+        ...(r.mapper ? ["", renderMapperCheckMarkdown(r.mapper, topN ?? 20)] : []),
+        ...(r.consistency ? ["", renderConsistencyMarkdown(r.consistency, topN ?? 20)] : []),
       ].join("\n");
       return { content: [{ type: "text", text }], structuredContent: r as unknown as Record<string, unknown> };
     },
@@ -393,10 +420,14 @@ export function buildServer(opts: { lang?: "ko" | "en" } = {}): McpServer {
     "add_ai_components",
     { title: t("add_ai_components"), description: d("add_ai_components", "공식 egovframe-ai-rag 샘플 기반 AI RAG 챗봇(문서 업로드→임베딩→하이브리드 검색→LLM 응답)을 기존 Boot 프로젝트에 조립합니다. " +
       "소스·설정(application-ai.yml 프로필)·UI·인프라를 복사하고 pom에 누락 의존성만 마커 구간으로 삽입합니다(백업 생성, 제거 시 원복). " +
-      "기존 파일과 충돌하면 아무것도 쓰지 않고 거부합니다. dryRun=true로 먼저 미리볼 수 있습니다."), inputSchema: {
+      "기존 파일과 충돌하면 아무것도 쓰지 않고 거부합니다. dryRun=true로 먼저 미리볼 수 있습니다. " +
+      "v1.20: Boot parent 가 5.1.0 이상이면(base=auto) 샘플 복사 대신 5.1.0 실행환경 AI 모듈(egovframe-rte-ai-core + Spring AI/LangChain4j 어댑터)을 쓰는 조립물을 프로젝트 패키지에 생성합니다 — 문서 추출(HWP·HWPX·DOCX·PDF·Markdown, 추출 한도)→정규화→한국어 문장 청킹→개인정보 마스킹→PGVector 재색인, 질의는 프롬프트 인젝션 가드→검색→OpenAI 호환 모델 응답(POST /ai/documents·/ai/ask), 접속 정보는 환경 변수 EGOV_AI_*. v1.22: search=hybrid 면 벡터 순위와 어휘(pg_trgm) 순위를 RRF 로 융합하고, EGOV-AI.md 에 프로젝트 보안 방식에 맞는 /ai/** 접근 통제 조각을 싣습니다."), inputSchema: {
       projectDir: z.string().describe("대상 프로젝트 디렉터리(절대경로 권장). egovframe-boot-starter-parent 기반 Boot 프로젝트"),
-      stack: z.enum(AI_STACKS).describe("AI 스택: spring-ai(Redis Stack) | langchain4j(PGVector). 상호 배타"),
-      includeInfra: z.boolean().default(true).describe("docker-compose.ai.yml·Dockerfile.ai·k8s/ai 복사"),
+      base: z.enum(["auto", "sample", "rte-ai"]).default("auto").describe("auto = Boot parent 5.1.0 이상이면 rte-ai, 아니면 sample. rte-ai = 5.1.0 AI 모듈로 생성(parent 5.1.0 이상 필요, 벡터 저장소 PGVector). sample = 공식 egovframe-ai-rag 샘플 복사"),
+      formats: z.array(z.enum(["hwp", "hwpx", "docx", "pdf"])).optional().describe("rte-ai: pom 에 넣을 문서 파서(기본 전부). Markdown 은 항상 지원"),
+      search: z.enum(["dense", "hybrid"]).default("dense").describe("rte-ai(v1.22): dense = 벡터 검색(v1.20 과 같은 코드). hybrid = 벡터 + 어휘(pg_trgm) 순위를 RRF 로 융합 — 조문 번호·고유명사·약어 질의용, PostgreSQL pg_trgm 확장 필요"),
+      stack: z.enum(AI_STACKS).describe("AI 스택: spring-ai | langchain4j. 상호 배타. 벡터 저장소 — sample: spring-ai=Redis Stack·langchain4j=PGVector, rte-ai: 둘 다 PGVector"),
+      includeInfra: z.boolean().default(true).describe("sample: docker-compose.ai.yml·Dockerfile.ai·k8s/ai 복사"),
       includeUi: z.boolean().default(true).describe("채팅 UI(chat.html·static) 복사"),
       includeTests: z.boolean().default(false).describe("샘플 테스트 복사"),
       ref: z.string().optional().describe("egovframe-ai-rag 브랜치/태그 (기본: 카탈로그 기준 브랜치)"),
@@ -423,6 +454,7 @@ export function buildServer(opts: { lang?: "ko" | "en" } = {}): McpServer {
         `- ${r.dryRun ? "복사 계획" : "복사 완료"} (총 ${r.totalFiles}개 파일):`,
         ...r.copyPlan.map((g) => `  · ${g.group}: ${g.files}개`),
         `- 실행 전제: ${r.prerequisites.join(", ")}`,
+        ...(r.search ? [`- 검색: ${r.search === "hybrid" ? "하이브리드(벡터 + pg_trgm 어휘, RRF 융합)" : "벡터(dense)"} · 접근 통제: ${r.accessControl?.kind ?? "-"}${r.accessControl?.evidence ? ` (${r.accessControl.evidence})` : ""}`] : []),
         ``,
         `다음 단계:`,
         ...r.nextSteps.map((s, i) => `  ${i + 1}. ${s}`),
@@ -574,6 +606,9 @@ export function buildServer(opts: { lang?: "ko" | "en" } = {}): McpServer {
     async (args) => {
       enforceAllowedRoots(args);
       const r = diagnoseProject({ projectDir: args.projectDir });
+      // v1.14: 지도 요약 한 줄(정적 해석, 실패해도 진단은 그대로)
+      let mapLine = "";
+      try { const pm = buildProjectMap({ projectDir: args.projectDir }); (r as unknown as Record<string, unknown>).projectMap = { tables: pm.summary.tables, urls: pm.summary.urls, views: pm.summary.views, orphanMappers: pm.summary.orphanMappers, unresolvedRate: pm.summary.unresolvedRate, durationMs: pm.durationMs }; mapLine = `- 구조 지도: 테이블 ${pm.summary.tables} · URL ${pm.summary.urls} · 화면 ${pm.summary.views} · 고아 매퍼 ${pm.summary.orphanMappers} (map_egovframe_project)`; } catch { /* 지도는 부가 정보 */ }
       const lines = [
         `📋 진단: ${r.projectDir}`,
         `- 빌드: ${r.buildSystem}${r.isEgovProject ? " · egovframe 좌표 감지" : ""}`,
@@ -582,6 +617,7 @@ export function buildServer(opts: { lang?: "ko" | "en" } = {}): McpServer {
         `- 감지 컴포넌트(${r.detectedComponents.length}): ${r.detectedComponents.map((c) => c.id).join(", ") || "없음"}`,
         `- AI 계층: ${r.aiLayer ? "있음" : "없음"} / 매니페스트: ${r.hasManifest ? "있음" : "없음"}`,
         `- DB 준비: 조립 스크립트 ${r.dbScripts.componentScripts}개 · 적재용 준비본 ${r.dbScripts.prepared.join(", ") || "없음"} · compose ${r.dbScripts.compose ? "있음" : "없음"}`,
+        ...(mapLine ? [mapLine] : []),
       ];
       if (r.issues.length) lines.push(``, `⚠️ 이슈:`, ...r.issues.map((i) => ` · ${i}`));
       if (r.suggestions.length) lines.push(``, `💡 제안:`, ...r.suggestions.map((s) => ` · ${s}`));
@@ -593,7 +629,7 @@ export function buildServer(opts: { lang?: "ko" | "en" } = {}): McpServer {
     "migrate_egovframe_project",
     { title: t("migrate_egovframe_project"), description: d("migrate_egovframe_project", "표준프레임워크 3.x/4.x 프로젝트를 5.x(Jakarta EE 9+, Spring 6, Java 17) 로 옮기기 위해 바꿔야 할 것을 파일·라인 단위로 진단하고(1단계), apply=true 이면 auto 항목을 실제로 치환합니다(2단계). 진단: RTE Maven 좌표(egovframework.rte → org.egovframe.rte:egovframe-rte-*)·패키지(egovframework.rte.* → org.egovframe.rte.*)·5.x 에서 이름이 바뀌거나 제거된 클래스·javax→jakarta 패키지와 의존성·web.xml 스키마·제거된 egov-* XML 네임스페이스·교체 필요 라이브러리, 항목마다 auto(기계 치환 가능)/manual(코드 수정 필요). 적용: apply=true 는 dryRun=true(기본)면 파일별 변경 미리보기만 돌려주고, dryRun=false 면 auto 항목을 하나의 transaction 으로 치환하며 원본을 migration-backup/<시각>/ 에 보관하고 migration-plan.json 을 남깁니다(중간 실패 시 작업 전 상태로 복구). manual 항목은 건드리지 않고 결과에 남깁니다. verify=true 는 3단계(검증): 적용 뒤 compile 을 실행해 컴파일 오류를 수동 항목과 연결하고 \"이 항목을 처리하면 해결될 오류 수\" 순으로 작업 목록을 만듭니다. 3.x 공통컴포넌트 소스가 섞여 있으면 컴포넌트 단위 재조립 권고를 내고 skipComponents 로 치환에서 뺄 수 있습니다. 규칙은 egovframe-runtime·egovframe-common-components 태그 비교로 만든 동봉 카탈로그(catalog/migration-rules.json)에서 읽습니다. target 에 5.0.2 같은 5.0.2·5.1.0 같은 5.y.z 를 주면 이미 5.x 인 프로젝트의 갱신 모드가 됩니다(5.1.0 은 GitHub 태그 없이 저장소에 배포된 버전 — 근거는 sources jar 비교): parent·RTE 버전 속성·RTE 의존성 리터럴 버전과 예전 parent 기본값을 그대로 덮어쓴 속성은 auto, 그 사이 바뀐 RTE API·동작(보안 설정 Bean 시그니처, 엑셀 수식 주입 방지, XML XXE 차단 등)을 프로젝트가 참조하는 곳과 공통컴포넌트 최신 유지(upgrade·reassemble 안내)는 manual 로 보고하며, apply·dryRun·verify 는 전환과 같게 동작합니다(백업에 update-plan.json, 규칙 catalog/update-rules.json)."), inputSchema: {
       projectDir: z.string().describe("대상 프로젝트 디렉터리(절대경로 권장)"),
-      target: z.string().regex(/^(5\.x|5\.\d+\.\d+)$/).default("5.x").describe("전환 목표. 5.x(기본) = 3.x/4.x → 5.x 전환, 5.0.2·5.1.0 같은 5.y.z = 이미 5.x 인 프로젝트를 그 버전으로 갱신(parent·RTE 버전 auto, 그 사이 바뀐 RTE API·동작 참조 manual, 공통컴포넌트 최신 유지 안내). 5.1.0 은 저장소 배포 기준(GitHub 태그 없음)"),
+      target: z.string().regex(/^(5\.x|5\.\d+\.\d+)$/).default("5.x").describe("전환 목표. 5.x(기본) = 3.x/4.x → 5.x 전환, 5.0.2·5.1.0 같은 5.y.z = 이미 5.x 인 프로젝트를 그 버전으로 갱신(parent·RTE 버전 auto, 그 사이 바뀐 RTE API·동작 참조 manual, 공통컴포넌트 최신 유지 안내). 5.1.0 은 공식 템플릿이 쓰는 버전(실행환경 저장소의 Final 태그는 아직 없음 — 규칙 근거는 저장소 배포본)"),
       format: z.enum(["markdown", "json"]).default("markdown").describe("출력 형식. markdown=사람이 읽는 요약, json=항목 배열 그대로"),
       apply: z.boolean().default(false).describe("true 면 2단계(적용). false(기본)면 진단만"),
       dryRun: z.boolean().default(true).describe("apply=true 일 때만 의미. true(기본)면 파일별 변경 미리보기만, false 면 실제로 치환(백업 생성)"),
@@ -631,6 +667,7 @@ export function buildServer(opts: { lang?: "ko" | "en" } = {}): McpServer {
     "check_egovframe_dependencies",
     { title: t("check_egovframe_dependencies"), description: d("check_egovframe_dependencies", "프로젝트의 Maven/Gradle 의존성(resolve=true 면 빌드 도구로 해석한 전이 의존성까지, 트리 경로와 선언·해석 버전 차이 포함)을 공식 5.x parent(egovframe-web-config-parent·egovframe-boot-starter-parent)가 관리하는 기준 버전, Spring Boot BOM 전체(spring-boot-dependencies + import 한 단계), RTE 모듈 18종의 전이 의존성과 대조해 기준 충족/기준 미만/parent 관리/전환 대상(3.x·4.x RTE, javax 좌표)/교체 필요(DBCP 1.x·Log4j 1.x·Jackson 1·Ehcache 2 등)/벤더 배포(국내 DBMS·GPKI 등)/기준 없음 으로 분류하고 항목마다 기준 출처(parent 직접·계열·Boot BOM·RTE 전이)를 적으며, 5.x parent 사용 여부와 Java 버전, 보안 설정 존재 여부(sec.security 컴포넌트·CSRF·XSS 필터·보안 헤더·HTTPS 저장소)를 파일·라인 근거와 함께 보고합니다. 기본은 오프라인(동봉 기준 catalog/dependency-baseline.json)이며 offline=false 일 때만 OSV(api.osv.dev)로 알려진 취약점을 조회합니다. 디스크를 변경하지 않습니다. 멀티 모듈 작업공간이면 모듈별로 판정하고(모듈 parent·Gradle 버전 변수·공식 parent BOM) 모듈 요약을 함께 냅니다. parent 5.1.0 프로젝트는 5.1 기준(BOM egovframe-rte-root, GitHub 태그 없이 저장소에 배포된 버전)으로 판정하고, -egov.N 재빌드 좌표는 원 버전으로 비교·OSV 조회합니다."), inputSchema: {
       projectDir: z.string().describe("점검할 프로젝트 디렉터리(절대경로 권장)"),
+      rulePacks: z.array(z.string()).max(10).optional().describe("v1.23: 기관 규칙 팩 디렉터리(rule-pack.json 이 있는 곳, 여러 개면 뒤가 이김). 없으면 환경 변수 EGOVFRAME_RULE_PACKS"),
       offline: z.boolean().default(true).describe("true(기본)면 네트워크 없이 기준 대조만, false 면 OSV 취약점 조회 추가"),
       resolve: z.boolean().default(false).describe("true 면 빌드 도구(Maven dependency:tree / Gradle dependencies)로 전이 의존성까지 해석해 함께 판정(빌드 도구·저장소 접근 필요, 수십 초)"),
       resolveScope: z.enum(["runtime", "all"]).default("runtime").describe("resolve 범위: runtime(compile+runtime, 기본) | all(test·provided 포함)"),
@@ -639,7 +676,7 @@ export function buildServer(opts: { lang?: "ko" | "en" } = {}): McpServer {
     }, outputSchema: OUTPUT_SCHEMAS.check_egovframe_dependencies.shape, annotations: toolAnnotations("check_egovframe_dependencies") },
     async (args, extra) => {
       enforceAllowedRoots(args);
-      const r = await checkDependencies({ progress: progressFromExtra(extra), projectDir: args.projectDir, offline: args.offline, resolve: args.resolve, resolveScope: args.resolveScope, resolveTimeoutMs: args.resolveTimeoutMs });
+      const r = await checkDependencies({ progress: progressFromExtra(extra), projectDir: args.projectDir, offline: args.offline, resolve: args.resolve, resolveScope: args.resolveScope, resolveTimeoutMs: args.resolveTimeoutMs, rulePacks: args.rulePacks });
       const text = args.format === "json" ? JSON.stringify(r, null, 2) : renderDependencyMarkdown(r);
       return { content: [{ type: "text", text }], structuredContent: r as unknown as Record<string, unknown> };
     },
@@ -647,19 +684,21 @@ export function buildServer(opts: { lang?: "ko" | "en" } = {}): McpServer {
   // ── 공통컴포넌트 재조립 (v0.38.0) ─────────────────────
   server.registerTool(
     "reassemble_egovframe_components",
-    { title: t("reassemble_egovframe_components"), description: d("reassemble_egovframe_components", "3.x/4.x(또는 이전 5.x) 프로젝트에 복사돼 있는 공통컴포넌트 소스를 카탈로그 고정 버전(현재 v5.0.7)으로 다시 조립합니다. (1) 프로젝트 파일의 git blob id 를 공식 egovframe-common-components 후보 태그(좌표 세대별)와 대조해 원본 태그를 식별하고(파일 내용을 내려받지 않음, sourceTag 로 지정 가능) (2) 원본·현재·목표로 파일마다 목표와 같음/원본 그대로(교체)/사용자 수정/5.x 신규/5.x 에서 제거/원본 미확인/사용자 추가를 판정한 뒤 (3) dryRun=false 면 하나의 transaction 으로 목표 파일을 쓰고(아카이브 sha256 검증), 5.x 에 없는 원본 파일은 백업 후 지우고, 사용자 수정 소스는 교체하되 원본 대비 변경을 unified diff 패치로 보존하며(설정·자산 파일은 사용자본을 유지하고 목표본을 참고로 저장) 매니페스트를 기록해 이후 upgrade·validate·remove 도구가 적용되게 합니다. 백업·패치·reassemble-plan.json 은 migration-backup/<시각>-reassemble-*/ 에 남고, 작업 목록(패치 다시 반영·5.x 제거 파일·설정 비교)을 돌려줍니다. verify=true 면 적용 뒤 compile 을 실행해 오류를 작업 목록 파일에 붙입니다. 원본 태그 비교에 git 이 필요하며 캐시는 EGOVFRAME_CACHE_DIR(기본 ~/.cache/egovframe-scaffold-mcp)에 둡니다. 패치를 자동으로 다시 적용하지는 않습니다."), inputSchema: {
+    { title: t("reassemble_egovframe_components"), description: d("reassemble_egovframe_components", "3.x/4.x(또는 이전 5.x) 프로젝트에 복사돼 있는 공통컴포넌트 소스를 카탈로그 고정 버전(현재 v5.0.7)으로 다시 조립합니다. (1) 프로젝트 파일의 git blob id 를 공식 egovframe-common-components 후보 태그(좌표 세대별)와 대조해 원본 태그를 식별하고(파일 내용을 내려받지 않음, sourceTag 로 지정 가능) (2) 원본·현재·목표로 파일마다 목표와 같음/원본 그대로(교체)/사용자 수정/5.x 신규/5.x 에서 제거/원본 미확인/사용자 추가를 판정한 뒤 (3) dryRun=false 면 하나의 transaction 으로 목표 파일을 쓰고(아카이브 sha256 검증), 5.x 에 없는 원본 파일은 백업 후 지우고, 사용자 수정 소스는 교체하되 원본 대비 변경을 unified diff 패치로 보존하며(설정·자산 파일은 사용자본을 유지하고 목표본을 참고로 저장) 매니페스트를 기록해 이후 upgrade·validate·remove 도구가 적용되게 합니다. 백업·패치·reassemble-plan.json 은 migration-backup/<시각>-reassemble-*/ 에 남고, 작업 목록(패치 다시 반영·5.x 제거 파일·설정 비교)을 돌려줍니다. verify=true 면 적용 뒤 compile 을 실행해 오류를 작업 목록 파일에 붙입니다. 원본 태그 비교에 git 이 필요하며 캐시는 EGOVFRAME_CACHE_DIR(기본 ~/.cache/egovframe-scaffold-mcp)에 둡니다. v1.12: reapply=true 면 사용자 수정 파일(소스·설정)을 원본·현재·목표 3-way(git merge-file)로 합쳐 충돌 없는 것만 그 결과로 쓰고, 충돌·이진은 지금처럼 목표본 + 패치 + 작업 목록(충돌 hunk 수)으로 남깁니다 — 파일에 충돌 표식을 넣지 않습니다. verify=true 와 함께 쓰면 합친 파일에서 컴파일 오류가 나는 것은 목표본으로 되돌립니다."), inputSchema: {
       projectDir: z.string().describe("대상 프로젝트 디렉터리(절대경로 권장)"),
       components: z.array(z.string()).optional().describe("재조립할 컴포넌트 id(그룹 id 는 하위 컴포넌트로 펼침). 미지정 시 감지된 컴포넌트 전부"),
       sourceTag: z.string().regex(/^(auto|[A-Za-z0-9._-]+)$/).default("auto").describe("원본 태그(예: v3.10.0). auto(기본)면 파일 대조로 식별"),
       database: z.enum(ECC_DB_TYPES).optional().describe("지정 시 컴포넌트별 DDL·DML 을 scripts/egovframe-components/<db>/ 에 함께 생성"),
       dryRun: z.boolean().default(true).describe("true(기본)면 분류·계획만, false 면 적용(transaction)"),
-      verify: z.boolean().default(false).describe("적용 뒤 compile 실행해 오류를 작업 목록에 연결"),
+      verify: z.boolean().default(false).describe("적용 뒤 compile 실행해 오류를 작업 목록에 연결(reapply=true 면 합친 파일에 오류가 있으면 목표본으로 되돌림)"),
+      reapply: z.boolean().default(false).describe("사용자 수정 파일을 원본·현재·목표 3-way 로 합쳐 충돌 없는 것만 자동 반영(충돌은 파일에 표식을 남기지 않고 작업 목록으로)"),
+      compareChecks: z.boolean().default(false).describe("v1.29: 이 재조립으로 닫히는·새로 생기는 점검 항목(보안약점·접근 통제·개인정보·운영·정합성)을 냄 — dryRun 이면 프로젝트 사본에 적용해 잰 예상(원본 불변, 목표 파일을 내려받음), 적용이면 전후 비교"),
       timeoutMs: z.number().int().min(10_000).max(1_800_000).default(300_000).describe("verify 컴파일 타임아웃(ms)"),
       format: z.enum(["markdown", "json"]).default("markdown").describe("출력 형식"),
     }, outputSchema: OUTPUT_SCHEMAS.reassemble_egovframe_components.shape, annotations: toolAnnotations("reassemble_egovframe_components") },
     async (args, extra) => {
       enforceAllowedRoots(args);
-      const r = await reassembleComponents({ progress: progressFromExtra(extra), projectDir: args.projectDir, components: args.components, sourceTag: args.sourceTag, database: args.database, dryRun: args.dryRun, verify: args.verify, timeoutMs: args.timeoutMs });
+      const r = await reassembleComponents({ progress: progressFromExtra(extra), projectDir: args.projectDir, components: args.components, sourceTag: args.sourceTag, database: args.database, dryRun: args.dryRun, verify: args.verify, compareChecks: args.compareChecks, reapply: args.reapply, timeoutMs: args.timeoutMs });
       const text = args.format === "json" ? JSON.stringify(r, null, 2) : renderReassembleMarkdown(r);
       return { content: [{ type: "text", text }], structuredContent: r as unknown as Record<string, unknown> };
     },
@@ -728,7 +767,7 @@ export function buildServer(opts: { lang?: "ko" | "en" } = {}): McpServer {
     "prepare_egovframe_offline_bundle",
     { title: t("prepare_egovframe_offline_bundle"), description: d("prepare_egovframe_offline_bundle", "망분리(폐쇄망) 개발 환경용 오프라인 번들을 인터넷 PC 에서 만듭니다. OSV Maven 취약점 전체 덤프·고정 공통컴포넌트 아카이브(sha256 검증)·Initializr zip 템플릿(고정 지문)·재조립용 공식 공통컴포넌트 태그 미러를 한 디렉터리에 담고 bundle-manifest.json(파일별 sha256·크기·출처 URL·받은 시각)을 씁니다. 새(또는 빈) 디렉터리에만 쓰며 dryRun(기본)은 받을 목록만 보여 줍니다. 폐쇄망 PC 에서 환경변수 EGOVFRAME_OFFLINE_BUNDLE 에 옮긴 경로를 지정하면 다운로드는 번들 파일을 지문 검증 후 쓰고, offline=false 의 OSV 조회는 로컬 덤프로 판정하며(스냅숏 기준일 표시·30일 넘으면 경고), 재조립은 번들 미러를 씁니다. Maven 의존성 jar 는 담지 않습니다(기관 저장소 미러 사용)."), inputSchema: {
       outputDir: z.string().describe("번들을 만들 디렉터리(없거나 비어 있어야 함)"),
-      include: z.array(z.enum(["osv", "components", "templates", "origin"])).min(1).default(["osv", "components", "templates", "origin"]).describe("담을 항목"),
+      include: z.array(z.enum(["osv", "components", "templates", "origin", "otel"])).min(1).default(["osv", "components", "templates", "origin"]).describe("담을 항목(otel: OpenTelemetry Java 에이전트 jar — 기본 포함 아님, v1.16)"),
       templates: z.array(z.string()).optional().describe("담을 템플릿 id(기본: 고정 지문이 있는 Initializr zip 템플릿 전부, 저장소 템플릿은 지정할 때만)"),
       dryRun: z.boolean().default(true).describe("true(기본)면 받을 목록만"),
       format: z.enum(["markdown", "json"]).default("markdown").describe("응답 형식"),
@@ -778,13 +817,15 @@ export function buildServer(opts: { lang?: "ko" | "en" } = {}): McpServer {
       components: z.array(z.string()).optional().describe("재조립 대상 컴포넌트 id(기본: 감지된 전부)"),
       sourceTag: z.string().default("auto").describe("재조립 원본 태그(기본 auto = 식별)"),
       keepWorkspace: z.boolean().default(false).describe("true 면 사본을 지우지 않고 경로를 돌려줌"),
+      reapply: z.boolean().default(false).describe("재조립 때 사용자 수정을 3-way 로 다시 적용해 봄(사본에서, 자동·충돌 수를 결과에)"),
+      compareChecks: z.boolean().default(true).describe("v1.29: 단계를 마친 사본과 원본의 정적 점검 결과를 견줘 닫히는·새로 생기는 항목을 냄(기본 true)"),
       timeoutMs: z.number().int().min(30_000).max(3_600_000).default(900_000).describe("컴파일 1회 타임아웃(ms)"),
       topN: z.number().int().min(1).max(100).default(20).describe("작업 목록 수"),
       format: z.enum(["markdown", "json"]).default("markdown").describe("응답 형식"),
     }, outputSchema: OUTPUT_SCHEMAS.rehearse_egovframe_migration.shape, annotations: toolAnnotations("rehearse_egovframe_migration") },
     async (args, extra) => {
       enforceAllowedRoots(args);
-      const r = await rehearseMigration({ progress: progressFromExtra(extra), projectDir: args.projectDir, steps: args.steps, components: args.components, sourceTag: args.sourceTag === "auto" ? undefined : args.sourceTag, keepWorkspace: args.keepWorkspace, timeoutMs: args.timeoutMs, topN: args.topN });
+      const r = await rehearseMigration({ progress: progressFromExtra(extra), compareChecks: args.compareChecks, projectDir: args.projectDir, steps: args.steps, components: args.components, sourceTag: args.sourceTag === "auto" ? undefined : args.sourceTag, keepWorkspace: args.keepWorkspace, reapply: args.reapply, timeoutMs: args.timeoutMs, topN: args.topN });
       const text = args.format === "json" ? JSON.stringify(r, null, 2) : renderRehearsalMarkdown(r);
       return { content: [{ type: "text", text }], structuredContent: r as unknown as Record<string, unknown> };
     },
@@ -792,7 +833,7 @@ export function buildServer(opts: { lang?: "ko" | "en" } = {}): McpServer {
   // ── 컨테이너·배포 산출물 (v0.45) ──────────────────────
   server.registerTool(
     "generate_egovframe_deploy",
-    { title: t("generate_egovframe_deploy"), description: d("generate_egovframe_deploy", "프로젝트 진단(빌드 도구·패키징·Boot 여부·웹·actuator·DbType·설정 파일)으로 컨테이너·배포 산출물을 만듭니다 — Dockerfile(멀티 스테이지: Maven/Gradle 빌드 → Classic war 는 Tomcat 10.1(Servlet 6.1 이상이면 11.0)에 ROOT 로 풀어서, Boot jar 는 eclipse-temurin JRE 로; 비루트·HEALTHCHECK·Asia/Seoul·UTF-8, buildInImage=false 면 미리 빌드한 산출물), .dockerignore, deploy/docker-compose.yml(앱 + DbType 별 DB 컨테이너 mysql·mariadb·postgres, 템플릿 DDL·DATA 초기화, 상용 DB 는 연결 정보만), Kubernetes 매니페스트(deploy/k8s/<app>.yaml — Deployment(startup·readiness·liveness 프로브, 비루트 securityContext, 리소스)·Service·ConfigMap·Secret·선택 Ingress). DB 설정은 Boot 는 Spring 환경 변수(Globals.mysql.Url → GLOBALS_MYSQL_URL), Classic 은 globals.properties 사본을 볼륨·Secret 으로 덮어씁니다. imageRegistry 로 기반 이미지를 사내 레지스트리(폐쇄망)에서 받습니다. 새 파일만 쓰고(기존 파일 거부) dryRun(기본)은 내용만 보여 줍니다. 멀티 모듈·라이브러리 jar·빌드 파일 없는 프로젝트는 이유를 돌려줍니다. 멀티 모듈 작업공간(Maven <modules>·Gradle include·루트 빌드 파일 없는 독립 프로젝트 묶음)이면 서비스 모듈마다 이미지(자체 Dockerfile 은 그대로)와 하나의 docker-compose·서비스별 Kubernetes 매니페스트를 만들고, 설정의 localhost 참조(설정 서버·디스커버리·DB·메시지 브로커·캐시)를 서비스 이름으로 바꿉니다(모듈 설정은 환경 변수, 설정 서버 저장소는 사본). modules 로 일부 서비스만 고릅니다."), inputSchema: {
+    { title: t("generate_egovframe_deploy"), description: d("generate_egovframe_deploy", "프로젝트 진단(빌드 도구·패키징·Boot 여부·웹·actuator·DbType·설정 파일)으로 컨테이너·배포 산출물을 만듭니다 — Dockerfile(멀티 스테이지: Maven/Gradle 빌드 → Classic war 는 Tomcat 10.1(Servlet 6.1 이상이면 11.0)에 ROOT 로 풀어서, Boot jar 는 eclipse-temurin JRE 로; 비루트·HEALTHCHECK·Asia/Seoul·UTF-8, buildInImage=false 면 미리 빌드한 산출물), .dockerignore, deploy/docker-compose.yml(앱 + DbType 별 DB 컨테이너 mysql·mariadb·postgres, 템플릿 DDL·DATA 초기화, 상용 DB 는 연결 정보만), Kubernetes 매니페스트(deploy/k8s/<app>.yaml — Deployment(startup·readiness·liveness 프로브, 비루트 securityContext, 리소스)·Service·ConfigMap·Secret·선택 Ingress). DB 설정은 Boot 는 Spring 환경 변수(Globals.mysql.Url → GLOBALS_MYSQL_URL), Classic 은 globals.properties 사본을 볼륨·Secret 으로 덮어씁니다. imageRegistry 로 기반 이미지를 사내 레지스트리(폐쇄망)에서 받습니다. 새 파일만 쓰고(기존 파일 거부) dryRun(기본)은 내용만 보여 줍니다. 멀티 모듈·라이브러리 jar·빌드 파일 없는 프로젝트는 이유를 돌려줍니다. 멀티 모듈 작업공간(Maven <modules>·Gradle include·루트 빌드 파일 없는 독립 프로젝트 묶음)이면 서비스 모듈마다 이미지(자체 Dockerfile 은 그대로)와 하나의 docker-compose·서비스별 Kubernetes 매니페스트를 만들고, 설정의 localhost 참조(설정 서버·디스커버리·DB·메시지 브로커·캐시)를 서비스 이름으로 바꿉니다(모듈 설정은 환경 변수, 설정 서버 저장소는 사본). modules 로 일부 서비스만 고릅니다. v1.16: observability=\"otel\" 이면 OpenTelemetry Java 에이전트(고정 버전·sha256 확인, 폐쇄망은 빌드 컨텍스트 deploy/otel/ 의 jar 또는 --build-arg OTEL_AGENT_URL)를 이미지에 두고 compose·Kubernetes 가 JAVA_TOOL_OPTIONS·OTEL_SERVICE_NAME·OTEL_EXPORTER_OTLP_ENDPOINT·OTEL_RESOURCE_ATTRIBUTES 로 붙여 OpenTelemetry Collector(core 배포판, Apache-2.0)로 trace·metric·log 를 보냅니다 — 수집기는 기본 debug 출력, 기관 백엔드(otlp_http·prometheus)는 설정 주석, 저장·대시보드(AGPL 스택)는 동봉하지 않음."), inputSchema: {
       projectDir: z.string().describe("프로젝트 디렉터리(절대경로 권장)"),
       targets: z.array(z.enum(["docker", "compose", "k8s"])).min(1).default(["docker", "compose", "k8s"]).describe("만들 산출물(compose 는 Dockerfile 도 함께)"),
       jdk: z.enum(["17", "21"]).default("17").describe("JDK(빌드·실행 이미지)"),
@@ -804,11 +845,12 @@ export function buildServer(opts: { lang?: "ko" | "en" } = {}): McpServer {
       ingressHost: z.string().regex(DEPLOY_HOST_RE).optional().describe("Kubernetes Ingress 호스트(주면 Ingress 추가)"),
       dryRun: z.boolean().default(true).describe("true(기본)면 쓰지 않고 내용만"),
       modules: z.array(z.string().regex(/^[\w.\-\/]{1,120}$/)).max(50).optional().describe("멀티 모듈 작업공간에서 일부 서비스만(모듈 이름·경로). 그 서비스가 먼저 띄워야 하는 서비스·인프라는 함께 들어감"),
+      observability: z.enum(["none", "otel"]).default("none").describe("otel 이면 OpenTelemetry Java 에이전트(이미지, sha256 확인, 폐쇄망은 deploy/otel/ 의 jar)·수집기(compose·k8s, core 배포판 — debug 출력, 기관 백엔드는 주석 예시)·앱 환경 변수(JAVA_TOOL_OPTIONS·OTEL_*)를 함께 만듦(단일 프로젝트)"),
       format: z.enum(["markdown", "json"]).default("markdown").describe("응답 형식"),
     }, outputSchema: OUTPUT_SCHEMAS.generate_egovframe_deploy.shape, annotations: toolAnnotations("generate_egovframe_deploy") },
     async (args) => {
       enforceAllowedRoots(args);
-      const r = await generateDeploy({ projectDir: args.projectDir, targets: args.targets, jdk: args.jdk, imageRegistry: args.imageRegistry, image: args.image, appName: args.appName, buildInImage: args.buildInImage, dockerfilePath: args.dockerfilePath, ingressHost: args.ingressHost, dryRun: args.dryRun, modules: args.modules });
+      const r = await generateDeploy({ projectDir: args.projectDir, targets: args.targets, jdk: args.jdk, imageRegistry: args.imageRegistry, image: args.image, appName: args.appName, buildInImage: args.buildInImage, dockerfilePath: args.dockerfilePath, ingressHost: args.ingressHost, dryRun: args.dryRun, modules: args.modules, observability: args.observability });
       const text = args.format === "json" ? JSON.stringify(r, null, 2) : renderDeployMarkdown(r);
       return { content: [{ type: "text", text }], structuredContent: r as unknown as Record<string, unknown> };
     },
@@ -818,6 +860,7 @@ export function buildServer(opts: { lang?: "ko" | "en" } = {}): McpServer {
     "check_egovframe_secure_coding",
     { title: t("check_egovframe_secure_coding"), description: d("check_egovframe_secure_coding", "행정안전부·KISA 「소프트웨어 개발보안 가이드」(2021) 구현단계 보안약점 중 정적 패턴으로 오탐을 통제할 수 있는 항목을 소스에서 찾습니다 — SQL 삽입(MyBatis ${…}·iBATIS $…$·JDBC 문자열 연결), 크로스사이트 스크립트(요청 값·EL param/header/cookie 무이스케이프 출력, <c:out escapeXml=\"false\">), 경로 조작, 신뢰되지 않는 URL 자동접속, 운영체제 명령어, XML 외부개체, 취약한 해시·암호, 보안 문맥의 부적절한 난수, 코드·설정의 하드코드된 중요정보, HttpOnly·Secure 없는 쿠키, printStackTrace, 빈 catch, 역직렬화, 남은 디버그 출력. 규칙은 catalog/secure-coding-rules.json 데이터이고 주석은 무시합니다. 항목마다 파일·라인·CWE·등급·조치와 출처(공통컴포넌트 원본·수정본·매니페스트 없음·프로젝트 코드·테스트)를 냅니다. 예외는 .egovframe-secure-ignore.json(사유·검토자 필수), baselinePath(이전 JSON 결과·SARIF)와 비교해 새 항목 표시, format=sarif 또는 sarifPath 로 SARIF 2.1.0(GitHub code scanning 등). v1.5: 메서드 안 데이터 흐름(요청 파라미터·헤더·쿠키·Spring 바인딩 값 → 대입·결합·append → JDBC·파일 경로·OS 명령·리다이렉트)으로 등급을 올리거나 내리고 변수를 거친 미탐을 찾습니다(메서드 간 흐름은 보지 않음). v1.7: HTMLTagFilter 가 등록돼 있으면(요청 값을 엔티티로 저장) c:out escapeXml=\"false\" 를 낮음으로 보고 사유를 적습니다. 고칠 수 있는 항목은 fix_egovframe_secure_coding 으로. 패턴 기반 진단 보조이며 공인 진단을 대체하지 않습니다."), inputSchema: {
       projectDir: z.string().describe("프로젝트 디렉터리(절대경로 권장) — 읽기만 함"),
+      rulePacks: z.array(z.string()).max(10).optional().describe("v1.23: 기관 규칙 팩 디렉터리(rule-pack.json 이 있는 곳, 여러 개면 뒤가 이김). 없으면 환경 변수 EGOVFRAME_RULE_PACKS"),
       rules: z.array(z.string()).optional().describe("점검할 규칙 id(기본 전체)"),
       paths: z.array(z.string()).optional().describe("프로젝트 상대 경로 접두어로 좁히기(예: src/main/java/egovframework/example)"),
       includeTests: z.boolean().default(true).describe("src/test 도 점검(등급은 낮음으로)"),
@@ -833,7 +876,7 @@ export function buildServer(opts: { lang?: "ko" | "en" } = {}): McpServer {
     async (raw) => {
       enforceAllowedRoots(raw);
       const { args, warnings } = applyDeprecatedParams("check_egovframe_secure_coding", raw);
-      const r = await checkSecureCoding({ projectDir: args.projectDir, rules: args.rules, paths: args.paths, includeTests: args.includeTests, baselinePath: args.baselinePath, sarifPath: args.sarifPath, overwrite: args.overwrite, dataFlow: args.dataFlow, maxFindings: args.maxFindings });
+      const r = await checkSecureCoding({ rulePacks: args.rulePacks, projectDir: args.projectDir, rules: args.rules, paths: args.paths, includeTests: args.includeTests, baselinePath: args.baselinePath, sarifPath: args.sarifPath, overwrite: args.overwrite, dataFlow: args.dataFlow, maxFindings: args.maxFindings });
       const text = args.format === "json" ? JSON.stringify(r, null, 2) : args.format === "sarif" ? JSON.stringify(toSarif(r), null, 2) : renderSecureCodingMarkdown(r, args.topN ?? 40);
       // 경고는 본문과 섞지 않는다(format=json·sarif 본문이 그대로 파싱되도록 별도 content 항목)
       return { content: [{ type: "text" as const, text }, ...warnings.map((w) => ({ type: "text" as const, text: `⚠ ${w}` }))], structuredContent: r as unknown as Record<string, unknown> };
@@ -922,6 +965,150 @@ export function buildServer(opts: { lang?: "ko" | "en" } = {}): McpServer {
       return { content: [{ type: "text", text }], structuredContent: r as unknown as Record<string, unknown> };
     },
   );
+  // ── 설정·비밀값 외부화 (v1.13) ─────────────────────────
+  server.registerTool(
+    "externalize_egovframe_config",
+    { title: t("externalize_egovframe_config"), description: d("externalize_egovframe_config", "설정 파일(globals.properties·application.properties/yml·context-*.xml)의 DB 비밀번호·비밀 값을 저장소 밖으로 옮깁니다. 판정은 check_egovframe_secure_coding 의 hardcoded-config-password 규칙과 화이트리스트(.egovframe-secure-ignore.json)를 그대로 써서 두 도구의 결과가 같습니다(XML 의 <property name=\"password\" value=\"리터럴\"/> 은 주석을 뺀 채 추가로 찾음). 키를 읽는 방식에 따라 — Spring 자리표시자·Boot Environment 로 읽는 키는 값을 지우고 ${EGOV_…_PASSWORD} 자리표시자로(env), 표준프레임워크 암호화 값(Globals.*.Password)은 그대로 두고 복호화 키가 든 egov-crypto-config.properties 의 algorithmKey·algorithmKeyHash 를 지운 뒤 globals.properties 에 Globals.CryptoConfigPath=${EGOV_CRYPTO_CONFIG:} 를 넣어 외부 파일에서 읽게 하며(crypto-path, runtime 5.x), deploy/secrets/egov-crypto-config.properties.example 을 만듭니다. EgovProperties.getProperty(\"…\") 처럼 파일을 직접 읽는 키(Globals.File.algorithmKey 등)와 4.x context-crypto.xml 의 키는 자리표시자가 풀리지 않으므로 사유와 함께 수동 항목으로 냅니다. generate_egovframe_deploy 산출물(deploy/.env.example·docker-compose.yml·k8s Secret)이 있으면 환경 변수 자리를 추가합니다. 기본 dryRun(바뀔 줄은 가린 값으로), 적용은 파일 트랜잭션(원본은 migration-backup/ — 비밀 값이 들어 있으니 저장소에 넣지 마세요)이고 적용 뒤 보안약점 규칙 전·후 수를 보고합니다. verify=true 면 원래 값을 환경 변수로 주고 verify_egovframe_startup 으로 띄워 설정 해석에 실패하면(config-missing) 되돌립니다. 결과·로그에 원래 값은 적지 않습니다."), inputSchema: {
+      projectDir: z.string().describe("프로젝트 디렉터리(절대경로 권장)"),
+      mode: z.enum(["auto", "env", "crypto"]).default("auto").describe("auto(기본): 읽는 방식대로 env·crypto-path | env: 자리표시자 교체만 | crypto: 암호화 키 파일 외부화만"),
+      paths: z.array(z.string()).optional().describe("프로젝트 상대 경로 접두어로 좁히기"),
+      dryRun: z.boolean().default(true).describe("true(기본)면 파일을 쓰지 않고 계획만"),
+      verify: z.boolean().default(false).describe("적용 뒤 원래 값을 환경 변수로 주고 기동 검증 — 설정 해석 실패(config-missing)면 되돌림"),
+      timeoutMs: z.number().int().min(30_000).max(1_800_000).default(300_000).describe("기동 검증 제한(ms)"),
+      tomcatHome: z.string().optional().describe("기동 검증에 쓸 설치된 Tomcat(기본: 캐시)"),
+      format: z.enum(["markdown", "json"]).default("markdown").describe("응답 형식"),
+    }, outputSchema: OUTPUT_SCHEMAS.externalize_egovframe_config.shape, annotations: toolAnnotations("externalize_egovframe_config") },
+    async (args) => {
+      enforceAllowedRoots(args);
+      const r = await externalizeConfig({ projectDir: args.projectDir, mode: args.mode, paths: args.paths, dryRun: args.dryRun, verify: args.verify, timeoutMs: args.timeoutMs, tomcatHome: args.tomcatHome });
+      const text = args.format === "json" ? JSON.stringify(r, null, 2) : renderExternalizeMarkdown(r);
+      return { content: [{ type: "text", text }], structuredContent: r as unknown as Record<string, unknown> };
+    },
+  );
+  // ── 프로젝트 구조 지도·변경 영향 (v1.14) ────────────────
+  server.registerTool(
+    "map_egovframe_project",
+    { title: t("map_egovframe_project"), description: d("map_egovframe_project", "프로젝트를 읽어 테이블 → 매퍼 XML(네임스페이스, DB 별 사본은 하나로) → DAO/Mapper 인터페이스 → Service → Controller → URL → 화면(JSP·Thymeleaf)의 구조 지도를 만듭니다(읽기 전용, 정적 해석 — 파일·정규식·심볼 테이블, 런타임 추적 없음). 표준프레임워크 규약(EgovComAbstractDAO 의 \"네임스페이스.문장id\" 문자열, @Resource(name=…) 빈 이름, *ServiceImpl)과 Spring 어노테이션(@Mapper·@Autowired·@GetMapping 등)을 둘 다 읽고, 공통컴포넌트 파일은 카탈로그 경로 접두어로 컴포넌트를 표시합니다. impact 로 한 노드의 영향을 거리순으로 — table(COMTNBBS) 은 사용하는 매퍼·서비스·컨트롤러·URL·화면(위로), url(/cop/bbs/selectArticleList.do)·view 는 거꾸로 테이블까지(아래로) + 링크하는 화면 한 단계, class 는 양쪽. 인수인계 표 3종(화면 목록: URL·Controller·화면 / 프로그램 목록: Controller·Service·DAO·매퍼 / DB 접근 표: 테이블 × C·R·U·D × 매퍼)과 고아(호출 없는 매퍼·문장, URL 없는 Controller, 미참조 컴포넌트 테이블), 해석 실패율(동적 SQL ${…} 테이블·찾지 못한 뷰)을 함께 냅니다. format=json 은 전체 그래프(nodes·edges·statements·handover), mermaid 는 components 또는 impact 로 좁힌 200 노드 이하만. 동적 SQL 의 테이블 이름·프런트(React) 라우팅·리플렉션은 보지 않습니다."), inputSchema: {
+      projectDir: z.string().describe("프로젝트 디렉터리(절대경로 권장, 멀티 모듈이면 루트 — 노드에 module 표시)"),
+      components: z.array(z.string()).optional().describe("공통컴포넌트 id 로 범위를 좁힘(그 경로 아래 파일 + 거기에 닿는 화면)"),
+      impactTable: z.string().optional().describe("영향 조회: 테이블 이름(예 COMTNBBS) — 사용하는 매퍼·서비스·컨트롤러·URL·화면"),
+      impactUrl: z.string().optional().describe("영향 조회: URL(예 /cop/bbs/selectArticleList.do) — 거꾸로 테이블까지 + 링크하는 화면"),
+      impactClass: z.string().optional().describe("영향 조회: 클래스(FQN 또는 단순명) — 양쪽"),
+      impactView: z.string().optional().describe("영향 조회: 화면(뷰 이름 또는 파일 경로)"),
+      topN: z.number().int().min(1).max(1000).default(30).describe("Markdown 표마다 보일 행 수"),
+      format: z.enum(["markdown", "json", "mermaid"]).default("markdown").describe("응답 형식(mermaid 는 components 또는 impact 로 좁힌 범위만)"),
+    }, outputSchema: OUTPUT_SCHEMAS.map_egovframe_project.shape, annotations: toolAnnotations("map_egovframe_project") },
+    async (args) => {
+      enforceAllowedRoots(args);
+      const impact = { ...(args.impactTable ? { table: args.impactTable } : {}), ...(args.impactUrl ? { url: args.impactUrl } : {}), ...(args.impactClass ? { class: args.impactClass } : {}), ...(args.impactView ? { view: args.impactView } : {}) };
+      const r = buildProjectMap({ projectDir: args.projectDir, components: args.components, ...(Object.keys(impact).length ? { impact } : {}) });
+      const full = { ...r, handover: handoverTables(r) };
+      const text = args.format === "json" ? JSON.stringify(full, null, 2) : args.format === "mermaid" ? renderMermaid(r) : renderProjectMapMarkdown(r, args.topN);
+      return { content: [{ type: "text", text }], structuredContent: full as unknown as Record<string, unknown> };
+    },
+  );
+  // ── 운영 준비 점검 (v1.15) ─────────────────────────────
+  server.registerTool(
+    "check_egovframe_operations",
+    { title: t("check_egovframe_operations"), description: d("check_egovframe_operations", "\"기동은 되는데 운영에서 터지는\" 설정을 운영 투입 전에 점검합니다(읽기 전용, 값을 고치지 않고 바뀔 줄을 제안). 운영 설정 세트 — Boot 는 application + application-prod(production·release·ops 중 있는 것, profile 로 지정).* 만 보고 dev·local·test 프로파일은 뺍니다, Classic 은 globals.properties·context-*.xml·web.xml·log4j2/logback.xml — 에서 규칙 데이터(catalog/operations-rules.json, 규칙마다 출처 명시) 17종을 평가합니다: SQL 로깅 프록시 드라이버(log4jdbc·P6Spy) 잔존, DEBUG/TRACE 로그 수준, 콘솔 전용 로그(로테이션 없음), spring-boot-devtools, 내장 DB(HSQL·H2) 잔존, 커넥션 풀 크기·타임아웃·수명·누수 감지 미설정, 세션 타임아웃 없음/60분 초과, 세션 쿠키 http-only·secure, 업로드 상한 없음/100MB 이상·허용 확장자 없음, 업로드 경로 상대·/tmp·웹 루트, 오류 상세 노출(include-stacktrace·show-sql·debug), error-page 없음, actuator 전체 노출, 표준프레임워크 개발 플래그(LocalIp 127.0.0.1·Hsql.AutoInit), 운영 프로파일 없음, 하드코드 비밀값(보안약점 규칙과 같은 판정, externalize_egovframe_config 참조). 결과는 점검표(규칙 × 통과/미달/해당 없음)·미달 항목(파일·줄·현재 값·제안·근거)·등급 A–D(규칙 단위: A 높음 0·중간 ≤1, B 높음 ≤1·중간 ≤3, C 높음 ≤3, D). 예외는 .egovframe-ops-ignore.json(rule·path·reason·reviewer). 공식 운영 기준 문서가 없어 근거는 공식 템플릿 기본값 실측·HikariCP/Spring Boot/Tomcat 문서입니다. 평가서(generate_egovframe_report)에도 「운영 준비」가 들어갑니다. 부하 시험·운영 WAS(JEUS 등)·OS/DB 서버 설정은 보지 않습니다."), inputSchema: {
+      projectDir: z.string().describe("프로젝트 디렉터리(절대경로 권장)"),
+      rulePacks: z.array(z.string()).max(10).optional().describe("v1.23: 기관 규칙 팩 디렉터리(rule-pack.json 이 있는 곳, 여러 개면 뒤가 이김). 없으면 환경 변수 EGOVFRAME_RULE_PACKS"),
+      profile: z.string().optional().describe("운영 프로파일 이름(Boot, 기본: prod·production·release·ops 중 있는 것)"),
+      rules: z.array(z.enum(loadOperationsRules().rules.map((r) => r.id) as [string, ...string[]])).optional().describe("점검할 규칙 id(기본 전체)"),
+      baselinePath: z.string().optional().describe("v1.26: 이 도구의 이전 결과(format=json 출력·CLI --json-out, 프로젝트 상대 경로) — 항목마다 isNew, 요약에 new(새 항목 수)·해결 건수. 지문은 줄 번호가 아닌 대상(설정 키)이라 줄이 밀려도 같은 항목. CI 게이트는 --fail-on new>0"),
+      topN: z.number().int().min(1).max(1000).default(50).describe("Markdown 에 보일 미달 항목 수"),
+      format: z.enum(["markdown", "json"]).default("markdown").describe("응답 형식"),
+    }, outputSchema: OUTPUT_SCHEMAS.check_egovframe_operations.shape, annotations: toolAnnotations("check_egovframe_operations") },
+    async (args) => {
+      enforceAllowedRoots(args);
+      const r = await checkOperations({ projectDir: args.projectDir, profile: args.profile, rules: args.rules, rulePacks: args.rulePacks, baselinePath: args.baselinePath });
+      const text = args.format === "json" ? JSON.stringify(r, null, 2) : renderOperationsMarkdown(r, args.topN);
+      return { content: [{ type: "text", text }], structuredContent: r as unknown as Record<string, unknown> };
+    },
+  );
+  // ── 접근 통제 점검 (v1.24) ─────────────────
+  server.registerTool(
+    "check_egovframe_access",
+    { title: t("check_egovframe_access"), description: d("check_egovframe_access", "접근 통제 누락을 정적으로 찾습니다(읽기 전용, 고치지 않음). 컨트롤러 핸들러마다 URL·HTTP 메서드·하는 일(서비스 호출·메서드 이름으로 등록/조회/수정/삭제)·검증 수준(없음 < 로그인 < 역할 < 소유권 — EgovUserDetailsHelper·EgovAuthorizationHelper·@PreAuthorize/@Secured·등록자 비교의 호출 사전)을 URL 권한 표로 내고(format=csv 는 감리 제출용), 전역 보호(Spring Security URL 규칙·인증 인터셉터·표준프레임워크 보호자원)를 읽은 뒤, 누락 의심을 근거와 함께 보고합니다: 검증이 전혀 없는 변경 핸들러, 같은 컨트롤러의 형제 핸들러보다 낮은 검증, 로그인만 확인하고 등록자와 비교하지 않는 수정·삭제(CWE-639), 형제보다 낮은 상세 조회. 예외 파일 .egovframe-access-ignore.json. 호출 이름 기반 휴리스틱이라 서비스·AOP·필터의 검증과 DB 의 역할–URL 데이터는 보이지 않습니다."), inputSchema: {
+      projectDir: z.string().describe("프로젝트 디렉터리(절대경로 권장)"),
+      rulePacks: z.array(z.string()).max(10).optional().describe("기관 규칙 팩 디렉터리(access 절: 검증 호출 사전·소유자 필드·공개 경로). 없으면 환경 변수 EGOVFRAME_RULE_PACKS"),
+      baselinePath: z.string().optional().describe("v1.26: 이 도구의 이전 결과(format=json 출력·CLI --json-out, 프로젝트 상대 경로) — 항목마다 isNew, 요약에 new(새 항목 수)·해결 건수. 지문은 줄 번호가 아닌 대상(컨트롤러·메서드·URL)이라 줄이 밀려도 같은 항목. CI 게이트는 --fail-on new>0"),
+      topN: z.number().int().min(1).max(2000).default(40).describe("Markdown 에 보일 누락 의심 수(URL 표는 3배)"),
+      format: z.enum(["markdown", "json", "csv"]).default("markdown").describe("응답 형식(csv = URL 권한 표)"),
+    }, outputSchema: OUTPUT_SCHEMAS.check_egovframe_access.shape, annotations: toolAnnotations("check_egovframe_access") },
+    async (args) => {
+      enforceAllowedRoots(args);
+      const r = checkAccess({ projectDir: args.projectDir, rulePacks: args.rulePacks, baselinePath: args.baselinePath });
+      const text = args.format === "json" ? JSON.stringify(r, null, 2) : args.format === "csv" ? renderAccessCsv(r) : renderAccessMarkdown(r, args.topN);
+      return { content: [{ type: "text", text }], structuredContent: r as unknown as Record<string, unknown> };
+    },
+  );
+  // ── 적용 중인 규칙·규칙 팩 검증 (v1.23) ─────────────────
+  server.registerTool(
+    "list_egovframe_rules",
+    { title: t("list_egovframe_rules"), description: d("list_egovframe_rules", "지금 적용되는 점검 규칙과 출처(동봉/기관 규칙 팩)를 보여 주고 규칙 팩을 검증합니다(읽기 전용). 규칙 팩은 동봉 규칙 위에 얹는 기관 기준입니다 — 디렉터리의 rule-pack.json 에 보안약점(규칙 추가·등급 조정·끄기)·운영 점검(규칙 추가·임계값·끄기)·의존성(금지 좌표·최소 버전)·개인정보(컬럼 사전·암호화 호출)를 데이터로 적습니다. 경로는 rulePacks 파라미터 또는 환경 변수 EGOVFRAME_RULE_PACKS(여러 개면 뒤가 이김). 팩의 형식·정규식·id·check 종류가 틀리면 사유를 모두 돌려주고 거부합니다."), inputSchema: {
+      rulePacks: z.array(z.string()).max(10).optional().describe("규칙 팩 디렉터리(없으면 환경 변수 EGOVFRAME_RULE_PACKS, 그것도 없으면 동봉 규칙만)"),
+      tools: z.array(z.enum(RULE_PACK_SECTIONS)).optional().describe("볼 도구(기본 전부): secureCoding | operations | dependencies | privacy | access"),
+      topN: z.number().int().min(1).max(2000).default(200).describe("Markdown 에 보일 규칙 수(팩이 정한 것 먼저)"),
+      format: z.enum(["markdown", "json"]).default("markdown").describe("응답 형식"),
+    }, outputSchema: OUTPUT_SCHEMAS.list_egovframe_rules.shape, annotations: toolAnnotations("list_egovframe_rules") },
+    async (args) => {
+      const r = listRules({ rulePacks: args.rulePacks, tools: args.tools });
+      const text = args.format === "json" ? JSON.stringify(r, null, 2) : renderRuleListMarkdown(r, args.topN);
+      return { content: [{ type: "text", text }], structuredContent: r as unknown as Record<string, unknown> };
+    },
+  );
+  // ── 개인정보 흐름·보호조치 점검 (v1.21) ─────────────────
+  server.registerTool(
+    "check_egovframe_privacy",
+    { title: t("check_egovframe_privacy"), description: d("check_egovframe_privacy", "개인정보가 어느 테이블에 있고 어느 화면이 다루는지(개인정보 파일·처리 흐름표)와 보호조치 누락 의심을 정적으로 찾습니다(읽기 전용, 고치지 않음). 컬럼 이름 사전(catalog/privacy-rules.json — 주민등록번호·여권·운전면허·외국인등록번호·비밀번호·계좌·카드·연락처·주소·이메일·생년월일·성명)으로 DDL 과 매퍼 XML 의 SQL 에서 개인정보 컬럼을 찾고, 구조 지도로 테이블 → 매퍼 문장 → DAO → Service → Controller → URL → 화면을 잇습니다. 보호조치: plaintext-storage(높음 — 고유식별정보·비밀번호·금융정보 컬럼에 쓰는 문장인데 SQL 에 DB 암호화 함수가 없고 호출 경로의 Java 에 그 필드와 암호화 호출이 함께 있는 줄이 없음), screen-exposure(중간 — 화면이 고유식별정보를 마스킹 없이 출력), log-exposure(중간 — 로그로 출력). 이름·호출 패턴 기반 휴리스틱이라 근거(evidence)를 함께 돌려주며, 예외는 .egovframe-privacy-ignore.json(rule=종류·path·line·reason·reviewer). format: markdown·json·csv(개인정보 파일 대장, 엑셀)."), inputSchema: {
+      projectDir: z.string().describe("프로젝트 디렉터리(절대경로 권장)"),
+      rulePacks: z.array(z.string()).max(10).optional().describe("v1.23: 기관 규칙 팩 디렉터리(rule-pack.json 이 있는 곳, 여러 개면 뒤가 이김). 없으면 환경 변수 EGOVFRAME_RULE_PACKS"),
+      baselinePath: z.string().optional().describe("v1.26: 이 도구의 이전 결과(format=json 출력·CLI --json-out, 프로젝트 상대 경로) — 항목마다 isNew, 요약에 new(새 항목 수)·해결 건수. 지문은 줄 번호가 아닌 대상(테이블·컬럼)이라 줄이 밀려도 같은 항목. CI 게이트는 --fail-on new>0"),
+      topN: z.number().int().min(1).max(1000).default(30).describe("Markdown 에 보일 항목·흐름 수"),
+      format: z.enum(["markdown", "json", "csv"]).default("markdown").describe("응답 형식(csv = 개인정보 파일 대장)"),
+    }, outputSchema: OUTPUT_SCHEMAS.check_egovframe_privacy.shape, annotations: toolAnnotations("check_egovframe_privacy") },
+    async (args) => {
+      enforceAllowedRoots(args);
+      const r = checkPrivacy({ projectDir: args.projectDir, rulePacks: args.rulePacks, baselinePath: args.baselinePath });
+      const text = args.format === "json" ? JSON.stringify(r, null, 2) : args.format === "csv" ? renderPrivacyCsv(r) : renderPrivacyMarkdown(r, args.topN);
+      return { content: [{ type: "text", text }], structuredContent: r as unknown as Record<string, unknown> };
+    },
+  );
+  // ── 포트폴리오(기관 단위) 현황 (v1.17) ─────────────────
+  server.registerTool(
+    "summarize_egovframe_portfolio",
+    { title: t("summarize_egovframe_portfolio"), description: d("summarize_egovframe_portfolio", "여러 전자정부 표준프레임워크 프로젝트의 전환 준비도·공급망·보안약점·운영 준비를 한 표로 모읍니다(새 분석 없이 평가서를 모으기·비교·표). 입력 inputs 는 디렉터리 목록(끝이 /* 면 그 아래 디렉터리 전부)이고 종류를 자동 판별합니다 — 프로젝트(pom.xml·build.gradle: generate_egovframe_report 평가서를 실행, jobs 로 병렬, offline 기본 true), 납품 패키지(delivery-manifest.json: assessment/assessment.json 을 읽기만), CI 아티팩트(egovframe-assessment.json 또는 egovframe-delivery/ — 생성 CI 의 egovframe-supply-chain 아티팩트를 내려받은 폴더). 행: RTE 버전·세대, 전환 난이도·공급망·운영 준비 등급, 수동 전환 항목, 취약 의존성(OSV 조회한 평가서만)·노후 의존성, 보안약점 높음/중간, 공통컴포넌트 수, 평가일, 담당(ownerMap CSV). 분포(세대·등급별)와 '먼저 손댈 것'(여러 프로젝트에 걸친 취약 좌표·보안약점 규칙·운영 미달 규칙 Top N). previous(이전 portfolio.json)를 주면 프로젝트별 등급·취약 ID 변화와 빠진 프로젝트, sort·only(migration:C·supplyChain:D·operations:C·vulnerabilities>0·secure>0·era:4.x·failed)로 정렬·필터. 실패한 입력은 행에 사유. outputDir 를 주면 portfolio.md·portfolio.csv(UTF-8 BOM, 엑셀)·portfolio.json 을 새 디렉터리에 씁니다(프로젝트는 바꾸지 않음)."), inputSchema: {
+      inputs: z.array(z.string()).min(1).max(500).describe("프로젝트·납품 패키지·CI 아티팩트 디렉터리(절대경로 권장, 끝이 /* 면 하위 디렉터리 전부)"),
+      rulePacks: z.array(z.string()).max(10).optional().describe("v1.23: 기관 규칙 팩 디렉터리(rule-pack.json 이 있는 곳, 여러 개면 뒤가 이김). 없으면 환경 변수 EGOVFRAME_RULE_PACKS"),
+      run: z.boolean().default(true).describe("프로젝트 디렉터리면 평가서를 실행(false 면 납품 패키지·CI 아티팩트만 읽음)"),
+      offline: z.boolean().default(true).describe("프로젝트 평가 때 OSV 조회 안 함(false 면 조회 — 취약점 열이 채워짐)"),
+      jobs: z.number().int().min(1).max(8).default(2).describe("동시에 평가할 프로젝트 수"),
+      previous: z.string().optional().describe("비교할 이전 portfolio.json"),
+      sort: z.enum(["name", "migration", "supplyChain", "operations", "vulnerabilities"]).default("name").describe("정렬(등급은 나쁜 순, vulnerabilities 는 많은 순)"),
+      only: z.string().optional().describe("필터(쉼표로 여러 개, 모두 만족): migration:C · supplyChain:D · operations:C · vulnerabilities>0 · secure>0 · manual>=10 · era:4.x · failed"),
+      org: z.string().max(100).optional().describe("기관·사업 이름(제목)"),
+      ownerMap: z.string().optional().describe("프로젝트 → 담당 CSV(name,owner)"),
+      outputDir: z.string().optional().describe("portfolio.md·csv·json 을 쓸 새(비어 있는) 디렉터리"),
+      topN: z.number().int().min(1).max(100).default(10).describe("'먼저 손댈 것' 항목 수"),
+      format: z.enum(["markdown", "json", "csv"]).default("markdown").describe("응답 형식"),
+    }, outputSchema: OUTPUT_SCHEMAS.summarize_egovframe_portfolio.shape, annotations: toolAnnotations("summarize_egovframe_portfolio") },
+    async (args, extra) => {
+      for (const p of [...args.inputs.map((x) => x.replace(/[\\/]\*$/, "")), ...(args.previous ? [args.previous] : []), ...(args.ownerMap ? [args.ownerMap] : []), ...(args.outputDir ? [args.outputDir] : [])]) enforceAllowedRoots({ projectDir: p });
+      const r = await summarizePortfolio({ progress: progressFromExtra(extra), inputs: args.inputs, run: args.run, offline: args.offline, jobs: args.jobs, previous: args.previous, sort: args.sort, only: args.only, org: args.org, ownerMap: args.ownerMap, topN: args.topN, rulePacks: args.rulePacks });
+      const md = renderPortfolioMarkdown(r, args.topN), csv = renderPortfolioCsv(r);
+      let written: string[] | undefined;
+      if (args.outputDir) {
+        const out = path.resolve(args.outputDir);
+        if (fs.existsSync(out) && fs.readdirSync(out).length) throw new Error(`outputDir 가 비어 있지 않습니다(기존 파일을 덮어쓰지 않음): ${out}`);
+        fs.mkdirSync(out, { recursive: true });
+        written = [["portfolio.md", `${md}\n`], ["portfolio.csv", csv], ["portfolio.json", `${JSON.stringify(r, null, 2)}\n`]].map(([f, c]) => { fs.writeFileSync(path.join(out, f), c); return path.join(out, f); });
+      }
+      const full = { ...r, ...(written ? { written } : {}) };
+      const text = args.format === "json" ? JSON.stringify(full, null, 2) : args.format === "csv" ? csv : `${md}${written ? `\n\n- ${written.join("\n- ")}` : ""}`;
+      return { content: [{ type: "text", text }], structuredContent: full as unknown as Record<string, unknown> };
+    },
+  );
   // ── SBOM 운영 (v0.40) ─────────────────────────────────
   server.registerTool(
     "check_egovframe_sbom",
@@ -981,6 +1168,8 @@ export function buildServer(opts: { lang?: "ko" | "en" } = {}): McpServer {
     "generate_egovframe_report",
     { title: t("generate_egovframe_report"), description: d("generate_egovframe_report", "프로젝트 리포트를 Markdown(또는 format=json)으로 만듭니다. sections=[\"components\"](기본)는 설치 공통컴포넌트·참조 테이블·가이드 문서 링크·이슈, sections=[\"assessment\"]는 5.x 전환 준비도 평가서 — (1) 개요(빌드 도구·RTE 세대·parent·Java·공통컴포넌트) (2) 전환 범위(migrate 진단 요약: 자동/수동·종류별·재조립 권고·예상 수동 작업 상위 N) (3) 의존성(기준 판정 집계·조치 목록, resolve=true 면 전이 포함, offline=false 면 OSV 취약점) (4) 보안 설정 점검 (5) SBOM 요약(sbomPath 에 있으면) (6) 등급과 근거 — 전환 난이도·공급망 상태를 각각 A–D 로 매기고 산식(요인·구간·점수)을 리포트에 그대로 적어 사람이 재계산할 수 있게 합니다. 비용·공수는 산정하지 않습니다. outputPath 를 주면 프로젝트 안에 새 파일로만 저장하고(기존 파일 거부, transaction), 그 외에는 디스크를 바꾸지 않습니다."), inputSchema: {
       projectDir: z.string().describe("리포트를 만들 프로젝트 디렉터리(절대경로 권장)"),
+      rulePacks: z.array(z.string()).max(10).optional().describe("v1.23: 기관 규칙 팩 디렉터리(rule-pack.json 이 있는 곳, 여러 개면 뒤가 이김). 없으면 환경 변수 EGOVFRAME_RULE_PACKS"),
+      baselineDir: z.string().regex(CI_BASELINE_DIR_RE, "프로젝트 상대 경로").optional().describe("v1.26: assessment — 기준선 디렉터리(프로젝트 상대, 예: .egovframe/baseline). <dir>/<secure|ops|privacy|access|validate>.json 가운데 있는 것만 비교해 점검 절마다 새 항목·해결·그대로를 적습니다"),
       sections: z.array(z.enum(["components", "assessment"])).default(["components"]).describe("포함할 절: components(설치 컴포넌트 리포트, 기본) · assessment(전환 준비도 평가서) — 둘 다 주면 이어 붙임"),
       resolve: z.boolean().default(false).describe("assessment: 빌드 도구로 전이 의존성까지 해석해 판정(빌드 도구·저장소 접근 필요)"),
       resolveScope: z.enum(["runtime", "all"]).default("runtime").describe("resolve 범위"),
@@ -994,7 +1183,7 @@ export function buildServer(opts: { lang?: "ko" | "en" } = {}): McpServer {
     }, outputSchema: OUTPUT_SCHEMAS.generate_egovframe_report.shape, annotations: toolAnnotations("generate_egovframe_report") },
     async (args) => {
       enforceAllowedRoots(args);
-      const r = await generateProjectReport({ projectDir: args.projectDir, sections: args.sections, resolve: args.resolve, resolveScope: args.resolveScope, resolveTimeoutMs: args.resolveTimeoutMs, offline: args.offline, sbomPath: args.sbomPath, topN: args.topN, outputPath: args.outputPath, dryRun: args.dryRun });
+      const r = await generateProjectReport({ projectDir: args.projectDir, sections: args.sections, resolve: args.resolve, resolveScope: args.resolveScope, resolveTimeoutMs: args.resolveTimeoutMs, offline: args.offline, sbomPath: args.sbomPath, topN: args.topN, outputPath: args.outputPath, dryRun: args.dryRun, rulePacks: args.rulePacks, baselineDir: args.baselineDir });
       const { markdown, ...structured } = r;
       const head = r.outputPath ? (r.written ? `✅ ${r.outputPath} 저장 (${r.bytes} bytes)\n\n` : `📝 dryRun — ${r.outputPath} 에 쓰지 않음\n\n`) : "";
       const text = args.format === "json" ? JSON.stringify(structured, null, 2) : `${head}${markdown}`;
@@ -1004,15 +1193,19 @@ export function buildServer(opts: { lang?: "ko" | "en" } = {}): McpServer {
   // ── 업그레이드 도구 (v0.17.0) ──────────────────────────
   server.registerTool(
     "upgrade_egovframe_project",
-    { title: t("upgrade_egovframe_project"), description: d("upgrade_egovframe_project", "매니페스트에 기록된 설치 공통컴포넌트를 upstream 최신본과 비교해 갱신합니다. 사용자가 수정한 파일은 force 없이는 보존하며, dryRun(기본)으로 변경 계획을 먼저 확인합니다. 덮어쓰기 전 upgrade-backup/에 백업하고, 하드 충돌 시 아무것도 쓰지 않고 거부합니다."), inputSchema: {
+    { title: t("upgrade_egovframe_project"), description: d("upgrade_egovframe_project", "매니페스트에 기록된 설치 공통컴포넌트를 카탈로그 고정 태그(이 도구 버전이 아는 최신)로 3-way 갱신합니다 — 기준은 매니페스트에 적힌 설치 태그, 파일마다 불변/갱신/추가/사용자수정(보존)/충돌/upstream삭제 로 분류. 사용자가 수정한 파일은 force 없이는 보존하며, dryRun(기본)으로 변경 계획을 먼저 확인합니다. 덮어쓰기 전 upgrade-backup/에 백업하고, 하드 충돌 시 아무것도 쓰지 않고 거부합니다. v1.12: reapply=true 면 충돌 파일(사용자 수정 + upstream 변경)을 기준·현재·목표 3-way(git merge-file)로 합쳐 충돌 없는 것만 적용하고, 합치지 못한 파일만 거부(force 로 덮어쓰기)합니다 — 파일에 충돌 표식을 넣지 않습니다. verify=true 면 적용 뒤 compile 해 합친 파일에서 오류가 나면 그 파일을 upstream 본으로 되돌립니다."), inputSchema: {
       projectDir: z.string().describe("업그레이드할 프로젝트 디렉터리(절대경로 권장)"),
       components: z.array(z.string()).optional().describe("대상 컴포넌트 id (미지정 시 매니페스트 전체)"),
       dryRun: z.boolean().default(true).describe("true(기본)면 계획만 미리보기, 디스크 변경 없음"),
       force: z.boolean().default(false).describe("사용자 수정 파일(충돌)도 백업 후 덮어쓸지"),
+      reapply: z.boolean().default(false).describe("충돌 파일을 3-way 로 합쳐 충돌 없는 것만 자동 적용"),
+      compareChecks: z.boolean().default(false).describe("v1.29: 이 업그레이드로 닫히는·새로 생기는 점검 항목을 냄 — dryRun 이면 프로젝트 사본에 적용해 잰 예상(원본 불변), 적용이면 전후 비교"),
+      verify: z.boolean().default(false).describe("적용 뒤 compile — 합친 파일에 오류가 있으면 upstream 본으로 되돌림"),
+      timeoutMs: z.number().int().min(10_000).max(1_800_000).default(300_000).describe("verify 컴파일 타임아웃(ms)"),
     }, annotations: toolAnnotations("upgrade_egovframe_project") },
     async (args) => {
       enforceAllowedRoots(args);
-      const r = await upgradeProject(args);
+      const r = await upgradeProject({ projectDir: args.projectDir, components: args.components, dryRun: args.dryRun, force: args.force, reapply: args.reapply, verify: args.verify, timeoutMs: args.timeoutMs, compareChecks: args.compareChecks });
       const s = r.summary;
       const head = r.dryRun ? `🔍 업그레이드 미리보기(dryRun): ${r.projectDir}` : `✅ 업그레이드 적용: ${r.projectDir}`;
       const lines = [
@@ -1024,9 +1217,14 @@ export function buildServer(opts: { lang?: "ko" | "en" } = {}): McpServer {
         if (changing.length) lines.push(``, `변경 예정:`, ...changing.map((i) => ` · [${i.cls}] ${i.relPath}`));
         lines.push(``, s.conflict ? `⚠️ 충돌 ${s.conflict}건 — force=true라야 덮어씁니다.` : `적용하려면 dryRun=false로 다시 호출하세요.`);
       } else {
-        lines.push(`- 적용: 갱신 ${r.applied?.updated} · 추가 ${r.applied?.added} · 강제 ${r.applied?.forced}`);
+        lines.push(`- 적용: 갱신 ${r.applied?.updated} · 추가 ${r.applied?.added} · 강제 ${r.applied?.forced}${r.applied?.reapplied !== undefined ? ` · 사용자 수정 합침 ${r.applied.reapplied}` : ""}`);
         if (r.backupDir) lines.push(`- 백업: ${r.backupDir}`);
+        if (r.verify) lines.push(`- 컴파일: ${r.verify.ran ? (r.verify.success ? "성공" : `실패(오류 ${r.verify.errors})`) : r.verify.reason}`);
       }
+      if (r.target?.tag || r.base?.tag) lines.push(`- 기준 ${r.base?.tag ?? "?"} → 목표 ${r.target?.tag ?? "?"}`);
+      if (r.impact) lines.push(``, ...renderImpactLines(r.impact));
+      for (const n of r.notes) lines.push(`- ${n}`);
+      if (r.reapply?.entries.some((e) => e.status === "conflict" || e.reverted)) lines.push(``, `3-way 로 합치지 못한 파일:`, ...r.reapply.entries.filter((e) => e.status === "conflict" || e.reverted).slice(0, 20).map((e) => ` · ${e.path} — ${e.reverted ? `컴파일 오류 ${e.errors}건으로 되돌림` : `충돌 ${e.conflicts}곳`}`));
       return { content: [{ type: "text", text: lines.join("\n") }] };
     },
   );
@@ -1195,6 +1393,7 @@ export function buildServer(opts: { lang?: "ko" | "en" } = {}): McpServer {
         primaryKey: z.boolean().default(false).describe("기본키 여부. 안전한 update/delete를 위해 최소 1개 필수"),
         generated: z.boolean().default(false).describe("DB 생성키 여부. 단일 기본키에서만 지원"),
         nullable: z.boolean().default(true).describe("NULL 허용 여부(메타데이터·후속 검증용)"),
+        hasDefault: z.boolean().optional().describe("테이블에 DEFAULT 가 정의된 컬럼이면 true — 값이 없을 때 INSERT 에서 빼 DEFAULT 가 적용되게 생성(ddl 로 주면 자동 판정)"),
         label: z.string().optional().describe("Javadoc/JSP 표시명"),
       })).min(1).max(100).optional().describe("테이블 컬럼 정의(ddl 과 둘 중 하나)"),
       ddl: z.string().max(200_000).optional().describe("v1.4: CREATE TABLE 문. 컬럼·타입·PRIMARY KEY·NOT NULL·자동 증가(AUTO_INCREMENT·IDENTITY·SERIAL)·COMMENT(또는 COMMENT ON COLUMN)를 읽어 fields 를 만듭니다. COMMENT·DEFAULT 안의 콤마·괄호와 'primary key' 문구에 속지 않습니다. fields 와 함께 줄 수 없음"),
@@ -1257,6 +1456,8 @@ export function buildServer(opts: { lang?: "ko" | "en" } = {}): McpServer {
       offlineBundle: z.string().regex(CI_BUNDLE_PATH_RE, "러너에서 본 절대 경로").optional().describe("폐쇄망 러너·에이전트에서 본 오프라인 번들 경로(EGOVFRAME_OFFLINE_BUNDLE 로 설정)"),
       mavenMirror: z.string().regex(MAVEN_MIRROR_RE, "http(s) URL").optional().describe("v1.6: 사내 Maven 미러 URL(Nexus·Artifactory 프록시). 빌드 단계는 모든 저장소(*)를 이 미러로 보내는 settings 를 -gs 로 쓰고, 게이트의 CLI 단계는 EGOVFRAME_MAVEN_MIRROR 로 받습니다. Maven 빌드에만 적용"),
       secureCoding: z.boolean().default(false).describe("v0.44: 게이트에 보안약점 점검 단계 추가(secure --fail-on high, SARIF 를 GitHub code scanning 에 업로드·GitLab·Jenkins 는 보관)"),
+      rulePacks: z.string().regex(CI_RULE_PACKS_RE, "저장소 상대 경로 또는 러너의 절대 경로").optional().describe("v1.23: 게이트에 적용할 기관 규칙 팩 디렉터리 — 저장소 안이면 상대 경로(예: .egovframe/rule-pack), 러너에 둔 것이면 절대 경로. 게이트 단계에 EGOVFRAME_RULE_PACKS 로 넘깁니다"),
+      baselineDir: z.string().regex(CI_BASELINE_DIR_RE, "저장소 상대 경로").optional().describe("v1.26: 기준선 디렉터리(저장소 상대, 예: .egovframe/baseline). 주면 게이트에 운영·개인정보·접근 통제·정합성 점검 단계가 더해지고(secureCoding 이면 보안약점도) 각 단계가 <dir>/<ops|privacy|access|validate|secure>.json 과 비교해 새로 생긴 항목만 실패합니다(--fail-on \"new>0\"). 기준선을 만드는 명령은 결과의 안내에 나옵니다. supplyChain=true 필요"),
       delivery: z.boolean().default(false).describe("v1.1: 게이트 끝에 납품 패키지 단계 추가(deliver --write → egovframe-delivery/ 를 아티팩트로 보관, 실패 항목이 있으면 단계 실패). supplyChain=true 필요"),
     }, annotations: toolAnnotations("generate_egovframe_ci") },
     async (args) => {

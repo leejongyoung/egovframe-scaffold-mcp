@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import * as os from "node:os";
+import { createHash } from "node:crypto";
 
 assert.ok(Object.keys(TEMPLATES).length >= 7, "지원 템플릿은 7개 이상이어야 한다");
 assert.ok(
@@ -11,6 +12,11 @@ assert.ok(
   "확장 템플릿 5종을 등록해야 한다",
 );
 assert.equal(TEMPLATES["msa-edu"].multiProject, true, "msa-edu는 멀티 프로젝트로 표시해야 한다");
+
+// v1.26.2: 저장소 템플릿은 커밋으로 고정한다 — 기본 브랜치를 받으면 upstream 의 그날 상태가 들어온다(2026-11-27~30 5.1.0 갱신으로 날마다 달라짐)
+const repoTemplates = Object.entries(TEMPLATES).filter(([, t]) => !t.archive);
+assert.ok(repoTemplates.length === 10 && repoTemplates.every(([, t]) => /^[0-9a-f]{40}$/.test(t.commit ?? "")), "저장소 템플릿 10종 모두 고정 커밋(40자 sha)이 있어야 한다");
+assert.equal(new Set(repoTemplates.map(([, t]) => t.commit)).size, repoTemplates.length, "고정 커밋은 템플릿마다 달라야 한다(복사 실수 방지)");
 
 // v0.24.0 추가 템플릿 — 공식 저장소 경로와 멀티 프로젝트 표시를 강제한다
 const ADDED = ["msa-common-components", "mobile-device-api", "ai-rag"];
@@ -37,8 +43,8 @@ assert.ok(d1.customized.some((c) => c.includes("egovProps/globals.properties")),
 const d2 = await createProject({ ...base, projectName: "t-msa", template: "msa-edu", dryRun: true });
 assert.ok(d2.filesExtracted > 100, "msa-edu dryRun 파일 수를 계산해야 한다");
 assert.ok(
-  d2.customized.length === 1 && d2.customized[0].includes("멀티 프로젝트"),
-  "msa-edu 자동 변경 제외 사유를 안내해야 한다",
+  d2.customized.length === 2 && d2.customized[0].includes("템플릿 고정 커밋") && d2.customized[1].includes("멀티 프로젝트") && /^[0-9a-f]{40}$/.test(d2.ref),
+  "msa-edu: 고정 커밋으로 받는다는 안내와 자동 변경 제외 사유",
 );
 
 // 실생성: web-sample — pom 좌표 재작성 확인
@@ -92,6 +98,36 @@ await assert.rejects(
 );
 TEMPLATES["batch-file-commandline"].archive.sha256 = pinned;
 assert.ok(!fs.existsSync(path.join(tmp, "t-batch-bad")), "지문 불일치 시 디렉터리를 만들면 안 된다");
+
+// v1.26.2: 저장소 템플릿 — ref 를 주지 않으면 고정 커밋, 주면 그 ref(고정 안내 없음)
+const p1 = await createProject({ ...base, projectName: "t-pin", template: "web-sample", dryRun: true });
+assert.equal(p1.ref, TEMPLATES["web-sample"].commit, "ref 미지정 → 고정 커밋으로 받는다");
+assert.ok(p1.customized.some((x) => x.includes("템플릿 고정 커밋") && x.includes(TEMPLATES["web-sample"].commit.slice(0, 7)) && x.includes('ref="main"')), "고정 커밋과 최신을 받는 방법을 안내한다");
+const p2 = await createProject({ ...base, projectName: "t-pin-main", template: "web-sample", ref: "main", dryRun: true });
+assert.ok(p2.ref === "main" && !p2.customized.some((x) => x.includes("템플릿 고정 커밋")), "ref 를 주면 그 ref 를 받고 고정 안내는 없다");
+
+// v1.27: 응답에 받은 템플릿의 고정 지점, rteVersion 으로 5.0.x 를 고르면 5.1.0 갱신 전 고정 커밋
+assert.ok(p1.template.pinned && p1.template.rteVersion === "5.1.0" && p1.customized.some((x) => x.includes("표준프레임워크 5.1.0")), "응답에 템플릿의 표준프레임워크 버전");
+const r50 = await createProject({ ...base, projectName: "t-rte-502", template: "web-sample", rteVersion: "5.0.2" });
+const r50pom = fs.readFileSync(path.join(r50.projectPath, "pom.xml"), "utf8");
+assert.ok(r50.ref === TEMPLATES["web-sample"].previous[0].commit && r50.template.rteVersion === "5.0.1", "rteVersion=5.0.2 → 5.1.0 갱신 전 고정 커밋(5.0.1)을 받는다");
+assert.ok(/<artifactId>egovframe-web-config-parent<\/artifactId>\s*<version>5\.0\.2<\/version>/.test(r50pom), "받은 프로젝트의 parent 가 5.0.2 (5.1.0 이 아님)");
+await assert.rejects(createProject({ ...base, projectName: "t-rte-zip", template: "web", rteVersion: "5.0.2" }), /표준프레임워크 5\.1\.0 로만/, "zip 템플릿은 5.0.x 를 받을 곳이 없어 오류");
+// v1.27 재현성: 같은 입력으로 두 번 만들면 파일 지문이 같다(고정 커밋·고정 zip)
+{
+  const treeHash = (dir) => {
+    const h = createHash("sha256");
+    const walk = (d, rel) => { for (const e of fs.readdirSync(d, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1))) { const r = rel ? `${rel}/${e.name}` : e.name; if (e.isDirectory()) walk(path.join(d, e.name), r); else { h.update(r); h.update("\0"); h.update(fs.readFileSync(path.join(d, e.name))); } } };
+    walk(dir, "");
+    return h.digest("hex");
+  };
+  for (const template of ["boot-web", "simple-backend"]) {
+    const outA = path.join(tmp, `rep-a-${template}`), outB = path.join(tmp, `rep-b-${template}`);
+    const a = await createProject({ ...base, outputDir: outA, projectName: "t-rep", template });
+    const b = await createProject({ ...base, outputDir: outB, projectName: "t-rep", template });
+    assert.equal(treeHash(a.projectPath), treeHash(b.projectPath), `${template}: 같은 입력으로 두 번 만든 프로젝트의 파일 지문이 같다`);
+  }
+}
 
 // ref 를 직접 주면 검증을 건너뛰고 그 사실을 알린다
 const z2 = await createProject({ ...base, projectName: "t-batch-ref", template: "batch-file-commandline", ref: "main", dryRun: true });

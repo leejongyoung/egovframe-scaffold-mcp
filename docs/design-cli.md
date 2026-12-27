@@ -31,10 +31,13 @@ CLI 는 같은 프로세스에 서버(`buildServer()`)를 만들고 SDK 의 `InM
 | `validate` | `validate_egovframe_project` | — | `invalid`·`missing`·`warnings` |
 | `diagnose` | `diagnose_egovframe_project` | — | `issues`·`components` |
 | `network` | `diagnose_egovframe_network` | — | `failed`·`ok` |
+| `portfolio` | `summarize_egovframe_portfolio` | `--inputs` 경로는 현재 디렉터리 기준, `outputDir` 는 `--write` 가 있어야 씀(v1.17) | `projects`·`failed`·`migrationD`·`supplyChainD`·`operationsD`·`vulnerableProjects`·`secureHigh` |
 
 쓰기 도구(프로젝트 생성·조립·적용·재조립)는 노출하지 않습니다. 결과를 사람이 보고 판단해야 하는 일은 MCP 경로에 남깁니다.
 
-옵션은 도구 파라미터와 같은 이름입니다(kebab-case 가능: `--resolve-scope all`, `--top-n 10`). 형 변환은 `tools/list` 가 주는 JSON Schema 의 타입을 따릅니다(boolean: `--x`·`--no-x`·`--x=false`, 숫자, 배열은 쉼표). 모르는 옵션은 도구 파라미터 목록과 함께 거부합니다. 공통 옵션은 `--project`(기본 현재 디렉터리)·`--json`·`--out`·`--step-summary`(Markdown 을 `$GITHUB_STEP_SUMMARY` 에 덧붙임)·`--fail-on`·`--write` 입니다.
+옵션은 도구 파라미터와 같은 이름입니다(kebab-case 가능: `--resolve-scope all`, `--top-n 10`). 형 변환은 `tools/list` 가 주는 JSON Schema 의 타입을 따릅니다(boolean: `--x`·`--no-x`·`--x=false`, 숫자, 배열은 쉼표). 모르는 옵션은 도구 파라미터 목록과 함께 거부합니다. 공통 옵션은 `--project`(기본 현재 디렉터리)·`--json`·`--out`·`--step-summary`(Markdown 을 `$GITHUB_STEP_SUMMARY` 에 덧붙임)·`--fail-on`·`--write`·`--json-out`(구조화 JSON 을 파일로 — v1.17, 생성 CI 의 `egovframe-assessment.json`) 입니다.
+
+도구 호출 제한은 기본 **30분**입니다(진행 알림이 오면 다시 잽니다). MCP SDK 기본값 60초로는 Maven 을 부르는 `sbom`·`assess`·`deliver` 가 느린 CI 러너에서 `Request timed out` 으로 끊겼습니다(v1.19 GitLab 실측). 환경 변수 `EGOVFRAME_CLI_TIMEOUT_MS` 로 바꿉니다.
 
 ## 5. `--fail-on` 과 종료 코드
 
@@ -62,7 +65,7 @@ v0.43 에서 `sbom` 과 `assess` 사이에 `sbom-check --out egovframe-sbom-chec
 | | GitHub Actions | GitLab CI | Jenkins (Declarative) |
 |---|---|---|---|
 | 파일 | `.github/workflows/egovframe-ci.yml` | `.gitlab-ci.yml` | `Jenkinsfile` |
-| 실행 환경 | `ubuntu-latest` + setup-java·setup-node | `maven:3.9-eclipse-temurin-<JDK 주 버전>`(Gradle: `eclipse-temurin:<JDK>`), 게이트 job 은 Node 가 없으면 apt 로 설치 시도 | `agent any` — 에이전트에 JDK·Maven·Node.js |
+| 실행 환경 | `ubuntu-latest` + setup-java·setup-node | `maven:3.9-eclipse-temurin-<JDK 주 버전>`(Gradle: `eclipse-temurin:<JDK>`), 게이트 job 은 Node 22 미만이면 nodejs.org 공식 22.x tarball(SHASUMS256 대조)을 /usr/local 에 풀고, 실패하면 apt nodejs·npm → npm 의 node@22(v1.18 — apt 미러 연결 시간 초과로 CI 가 실패한 일) | `agent any` — 에이전트에 JDK·Maven·Node.js |
 | 빌드 | `mvn -B verify` / `./gradlew build` | 같음 + JUnit 리포트, 로컬 저장소 캐시(`MAVEN_OPTS`·`GRADLE_USER_HOME`) | 같음, `isUnix()` 로 `sh`/`bat` |
 | 게이트 | 별도 job | `supply-chain` job(`needs: []` 로 빌드와 병렬) | `SBOM` → `SBOM check` → `Assessment` 단계 |
 | 보관 | upload-artifact(`if: always()`) | `artifacts: when: always` + `reports: cyclonedx` | `post { always { archiveArtifacts allowEmptyArchive: true } }` |

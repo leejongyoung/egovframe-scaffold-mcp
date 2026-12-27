@@ -161,13 +161,18 @@ export function prepareCatalinaBase(home: string, war: string, port: number, bas
   return baseDir;
 }
 
-export async function freePort(): Promise<number> {
-  return new Promise((resolve, reject) => {
+/** 앱이 기동하면서 스스로 여는 포트 — 여기에 HTTP 포트를 주면 "이미 사용 중"으로 실패한다(35729 = Spring Boot devtools LiveReload) */
+export const RESERVED_APP_PORTS: ReadonlySet<number> = new Set([35729]);
+/** 운영체제가 주는 빈 포트. 앱이 스스로 여는 포트는 건너뛴다(pick 은 테스트용) */
+export async function freePort(pick?: () => Promise<number>): Promise<number> {
+  const once = pick ?? (() => new Promise<number>((resolve, reject) => {
     const s = net.createServer();
     s.unref();
     s.on("error", reject);
     s.listen(0, "127.0.0.1", () => { const a = s.address(); const p = typeof a === "object" && a ? a.port : 0; s.close(() => resolve(p)); });
-  });
+  }));
+  for (let i = 0; i < 5; i++) { const p = await once(); if (!RESERVED_APP_PORTS.has(p)) return p; }
+  throw new Error(L("빈 포트를 찾지 못했습니다", "Could not find a free port"));
 }
 export type HttpProbe = (url: string) => Promise<number | null>;
 const defaultProbe: HttpProbe = async (url) => {
@@ -185,6 +190,8 @@ export interface StartupOptions {
   timeoutMs?: number;
   /** Classic war 를 띄울 설치된 Tomcat(기본: 캐시에 고정 버전을 내려받음) */
   tomcatHome?: string;
+  /** v1.13: 앱 프로세스에 줄 환경 변수(외부화한 설정 값 등) — 로그·결과에 값은 적지 않는다 */
+  env?: Record<string, string>;
   runner?: Runner;
   platform?: NodeJS.Platform | string;
   httpProbe?: HttpProbe;
@@ -236,6 +243,9 @@ export async function verifyStartup(opts: StartupOptions): Promise<StartupResult
   const probePath = opts.path ?? (runtime === "boot" && p.actuator ? `${contextPath}/actuator/health` : `${contextPath}/`);
   if (!/^\/[\w\-./]*$/.test(probePath)) throw new Error(L(`path 는 / 로 시작하는 경로여야 합니다: ${probePath}`, `path must start with /: ${probePath}`));
   const url = p.web ? `http://127.0.0.1:${port}${probePath}` : null;
+  // v1.28: Spring Boot 기본 보안은 /actuator/health 를 열어 두므로, 보안 스타터가 있으면 health 의 200 이 업무 경로의 인가 상태를 말해 주지 않는다(5.1.0 boot-web 실측: health 200 · "/" 401)
+  if (!opts.path && runtime === "boot" && p.actuator && /<artifactId>\s*(spring-boot-starter-security|egovframe-boot-starter-security)\s*<\/artifactId>|['":](spring-boot-starter-security|egovframe-boot-starter-security)['":]/.test(buildText))
+    notes.push(L(`확인 경로가 ${probePath} 입니다 — 보안 스타터가 있어도 Spring Boot 기본 보안이 health 를 열어 두므로, 업무 경로의 인가(401 여부)는 path="/" 처럼 업무 경로로 다시 확인하세요.`, `The probe path is ${probePath} — Spring Boot's default security leaves health open even with a security starter, so check authorization (whether you get 401) on a business path such as path="/".`));
   const base: Omit<StartupResult, "command" | "success" | "started" | "durationMs" | "chain" | "logTail"> = { projectDir, runtime, buildTool, port, url, notes };
   let log = "";
   const cap = (s: string) => { log += s; if (log.length > 4_000_000) log = log.slice(-3_000_000); };
@@ -268,6 +278,7 @@ export async function verifyStartup(opts: StartupOptions): Promise<StartupResult
     cmd = { command: q(java), args: ["-cp", q([path.join(tc.home, "bin", "bootstrap.jar"), path.join(tc.home, "bin", "tomcat-juli.jar")].join(platform === "win32" ? ";" : ":")), `-Dcatalina.home=${q(tc.home)}`, `-Dcatalina.base=${q(baseDir)}`, `-Djava.io.tmpdir=${q(path.join(baseDir, "temp"))}`, "-Djava.util.logging.manager=org.apache.juli.ClassLoaderLogManager", `-Djava.util.logging.config.file=${q(path.join(baseDir, "conf", "logging.properties"))}`, "-Djava.awt.headless=true", "org.apache.catalina.startup.Bootstrap", "start"], cwd: baseDir, usedWrapper: false };
     notes.push(L(`Classic war 를 Tomcat ${tc.version} 에 ROOT 로 올립니다(프로젝트는 바꾸지 않음, CATALINA_BASE 는 임시 디렉터리).`, `The Classic war is deployed as ROOT on Tomcat ${tc.version} (the project is not changed; CATALINA_BASE is a temporary directory).`));
   }
+  if (opts.env && Object.keys(opts.env).length) cmd = { ...cmd, env: { ...(cmd.env ?? {}), ...opts.env } };
   const command = [cmd.command, ...cmd.args].join(" ");
 
   // 실행 — 완료 문구·실패 문구를 보면 HTTP 확인 뒤 끝낸다

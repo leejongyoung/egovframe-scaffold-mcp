@@ -16,6 +16,7 @@ import type { FailureKind } from "./maven-resilience.js";
 import { applyMigration, applyTextEdits, linkBuildError, loadMigrationRules, migrateProject, parsePomDeps, parsePomProperties, type MigrationItem, type PomDep, type TextEdit } from "./migrate.js";
 import { reassembleComponents, unifiedPatch } from "./reassemble.js";
 import { L } from "./lang.js";
+import { compareProjects, renderComparisonLines, type CheckComparison } from "./check-compare.js";
 import { isAbortError, stepper, subProgress, throwIfAborted, type Progress } from "./progress.js";
 
 export type RehearsalStep = "reassemble" | "migrate" | "verify" | "align-pom";
@@ -328,6 +329,8 @@ export interface RehearseOptions {
   components?: string[];
   sourceTag?: string;
   keepWorkspace?: boolean;
+  /** v1.12: 재조립 때 사용자 수정을 3-way 로 다시 적용해 본다(사본에서) */
+  reapply?: boolean;
   /** 사본을 만들 곳(기본 EGOVFRAME_CACHE_DIR/rehearsal) — 프로젝트 안이면 거부 */
   workspaceRoot?: string;
   /** 컴파일 1회 타임아웃(기본 900000) */
@@ -342,6 +345,8 @@ export interface RehearseOptions {
   now?: () => number;
   /** v1.2: 진행 알림·취소(signal). 단계 경계에서 취소를 확인하고, 취소되면 사본을 정리(keepWorkspace 가 아니면)한 뒤 AbortError 를 던진다 */
   progress?: Progress;
+  /** v1.29: 단계가 끝난 사본과 원본을 정적 점검(보안약점·접근 통제·개인정보·운영·정합성)으로 견줘 닫히는·새로 생기는 항목을 낸다(기본 true) */
+  compareChecks?: boolean;
 }
 export interface RehearsalPhase {
   ran: boolean;
@@ -365,13 +370,15 @@ export interface RehearseResult {
   workspace: { path: string | null; kept: boolean; files: number; bytes: number; copyMs: number };
   original: { files: number; bytes: number; sha256: string; unchanged: boolean };
   steps: RehearsalStepResult[];
-  reassemble?: { origin: string | null; components: number; actions: Record<string, number>; worklist: number };
+  reassemble?: { origin: string | null; components: number; actions: Record<string, number>; worklist: number; /** v1.12 */ reapply?: { reapplied: number; absorbed: number; conflicts: number; binary: number; reverted: number } };
   migrate?: { applied: { items: number; edits: number; files: number }; manualRemaining: number; byKind: Record<string, number> };
   /** 자동 단계(재조립·전환 적용) 직후 컴파일 */
   afterAutomation?: RehearsalPhase;
   /** pom 을 기준에 맞춘 뒤 컴파일 — 남는 것이 코드 작업 */
   afterPomAlignment?: RehearsalPhase & { reference?: string; parent?: string | null; added?: string[]; versionsChanged?: string[]; scopesChanged?: string[]; propertiesSet?: string[]; propertiesRemoved?: string[]; patch?: string };
   worklist: RehearsalWorkItem[];
+  /** v1.29: 조치 전후 비교 — 원본(전)과 단계를 마친 사본(후)의 점검 결과를 지문 집합으로 견준 것 */
+  checks?: CheckComparison;
   /** 평가서가 읽는 최근 결과 파일 */
   savedTo?: string;
   notes: string[];
@@ -469,9 +476,10 @@ export async function rehearseMigration(opts: RehearseOptions): Promise<Rehearse
 
     await step("reassemble", async () => {
       const sub = subFor();
-      const r = await reassembleComponents({ projectDir: ws, dryRun: false, components: opts.components, sourceTag: opts.sourceTag, origin: opts.origin, readTarget: opts.readTarget, runner: opts.runner, platform: opts.platform, ...(sub ? { progress: sub } : {}) });
-      result.reassemble = { origin: r.origin.tag, components: r.components.length, actions: { ...r.actions }, worklist: r.worklist.length };
-      return r.components.length ? L(`원본 ${r.origin.tag ?? "미확인"} → ${r.target.tag}: 컴포넌트 ${r.components.length}종, 교체 ${r.actions.replace}·추가 ${r.actions.add}·삭제 ${r.actions.delete}·유지 ${r.actions.keep}, 작업 목록 ${r.worklist.length}`, `origin ${r.origin.tag ?? "unknown"} → ${r.target.tag}: ${r.components.length} component(s), replace ${r.actions.replace}·add ${r.actions.add}·delete ${r.actions.delete}·keep ${r.actions.keep}, worklist ${r.worklist.length}`) : L("재조립할 공통컴포넌트 없음", "no common components to reassemble");
+      const r = await reassembleComponents({ projectDir: ws, dryRun: false, components: opts.components, sourceTag: opts.sourceTag, reapply: opts.reapply, origin: opts.origin, readTarget: opts.readTarget, runner: opts.runner, platform: opts.platform, ...(sub ? { progress: sub } : {}) });
+      result.reassemble = { origin: r.origin.tag, components: r.components.length, actions: { ...r.actions }, worklist: r.worklist.length, ...(r.reapply ? { reapply: { reapplied: r.reapply.reapplied, absorbed: r.reapply.absorbed, conflicts: r.reapply.conflicts, binary: r.reapply.binary, reverted: r.reapply.reverted } } : {}) };
+      const re = r.reapply ? L(`, 사용자 수정 재적용 자동 ${r.reapply.reapplied}·충돌 ${r.reapply.conflicts}`, `, reapplied ${r.reapply.reapplied}·conflicts ${r.reapply.conflicts}`) : "";
+      return r.components.length ? L(`원본 ${r.origin.tag ?? "미확인"} → ${r.target.tag}: 컴포넌트 ${r.components.length}종, 교체 ${r.actions.replace}·추가 ${r.actions.add}·삭제 ${r.actions.delete}·유지 ${r.actions.keep}, 작업 목록 ${r.worklist.length}${re}`, `origin ${r.origin.tag ?? "unknown"} → ${r.target.tag}: ${r.components.length} component(s), replace ${r.actions.replace}·add ${r.actions.add}·delete ${r.actions.delete}·keep ${r.actions.keep}, worklist ${r.worklist.length}${re}`) : L("재조립할 공통컴포넌트 없음", "no common components to reassemble");
     });
     await step("migrate", async () => {
       const a = await applyMigration({ projectDir: ws, dryRun: false });
@@ -498,6 +506,11 @@ export async function rehearseMigration(opts: RehearseOptions): Promise<Rehearse
       result.afterPomAlignment = { ...phase, reference: `${cat.repository ?? "eGovFramework/egovframe-common-components"}@${cat.tag ?? "?"} pom.xml`, parent: al.parent, added: al.added, versionsChanged: al.versionsChanged, scopesChanged: al.scopesChanged, propertiesSet: al.propertiesSet, propertiesRemoved: al.propertiesRemoved, patch: lines.length > 400 ? L(`${lines.slice(0, 400).join("\n")}\n… (${lines.length - 400}줄 생략 — keepWorkspace=true 로 사본의 pom.xml 확인)`, `${lines.slice(0, 400).join("\n")}\n… (${lines.length - 400} lines omitted — use keepWorkspace=true to inspect pom.xml in the workspace copy)`) : patch };
       return !phase.ran ? phase.reason! : L(`parent ${al.parent ? "교체/추가" : "유지"}·좌표 추가 ${al.added.length}·버전 ${al.versionsChanged.length}·범위 ${al.scopesChanged.length}·속성 ${al.propertiesSet.length + al.propertiesRemoved.length} → ${phase.success ? "컴파일 통과" : `컴파일 오류 ${phase.analysis!.errors}건(파일 ${phase.analysis!.files})`}`, `parent ${al.parent ? "replaced/added" : "kept"}·coordinates added ${al.added.length}·versions ${al.versionsChanged.length}·scopes ${al.scopesChanged.length}·properties ${al.propertiesSet.length + al.propertiesRemoved.length} → ${phase.success ? "compile passed" : `${phase.analysis!.errors} compile error(s) in ${phase.analysis!.files} file(s)`}`);
     });
+    // v1.29: 조치 전후 비교 — 재조립·전환 적용이 사본에 한 일로 닫히는·새로 생기는 점검 항목. 점검이 실패해도 리허설 결과는 그대로 둔다.
+    if (opts.compareChecks !== false && result.steps.some((x) => (x.step === "reassemble" || x.step === "migrate") && x.ran && x.ok)) {
+      try { result.checks = await compareProjects(projectDir, ws, { now }); }
+      catch (e) { notes.push(L(`조치 전후 비교를 하지 못했습니다: ${e instanceof Error ? e.message : String(e)}`, `Before/after comparison failed: ${e instanceof Error ? e.message : String(e)}`)); }
+    }
   } finally {
     const after = fingerprintTree(projectDir);
     result.original.unchanged = after.sha256 === before.sha256;
@@ -568,6 +581,7 @@ export function renderRehearsalMarkdown(r: RehearseResult): string {
     if (B.propertiesRemoved?.length) out.push(L(`- parent 값으로 돌린 속성: ${B.propertiesRemoved.join(", ")}`, `- properties reverted to parent values: ${B.propertiesRemoved.join(", ")}`));
     if (B.propertiesSet?.length) out.push(L(`- 기준 값으로 맞춘 속성: ${B.propertiesSet.join(", ")}`, `- properties set to reference values: ${B.propertiesSet.join(", ")}`));
   }
+  if (r.checks) out.push(``, ...renderComparisonLines(r.checks, { title: L("## 조치 전후 비교 (원본 ↔ 단계를 마친 사본)", "## Before/after comparison (original ↔ the copy after the steps)") }));
   if (r.worklist.length) { out.push(``, L(`## 작업 목록 (사라지는 오류 순)`, `## Worklist (by errors eliminated)`), ``); for (const w of r.worklist) out.push(L(`- **${w.errors}건** ${w.title} — ${w.detail}`, `- **${w.errors} error(s)** ${w.title} — ${w.detail}`)); }
   for (const n of r.notes) out.push(`- ${n}`);
   out.push(``, `---`, L(`프로젝트는 바꾸지 않았습니다. 실제 전환은 reassemble_egovframe_components → migrate_egovframe_project(apply) 순서로 진행하고, pom 은 위 변경을 검토해 반영하세요.`, `The project was not modified. For the real migration, run reassemble_egovframe_components → migrate_egovframe_project(apply) in that order, and review the changes above before applying them to the pom.`));

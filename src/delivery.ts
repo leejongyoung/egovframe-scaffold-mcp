@@ -3,6 +3,7 @@
 //   새 디렉터리에만 쓴다(오프라인 번들과 같은 방식: 비어 있지 않으면 거부, 스테이징 → rename). 프로젝트는 읽기만 한다(SBOM 도 프로젝트에 쓰지 않음).
 //   verify: 받은 쪽이 manifest 의 지문을 다시 계산해 변조·누락을 본다.
 import { readFixHistory } from "./fix-history.js";
+import { buildProjectMap, handoverTables, renderProjectMapMarkdown } from "./project-map.js";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { createHash } from "node:crypto";
@@ -19,17 +20,19 @@ import { runBuild, detectBuildToolAt, type BuildRunResult } from "./build-runner
 import type { Runner } from "./build-runner.js";
 import { L } from "./lang.js";
 import { isAbortError, stepper, subProgress, throwIfAborted, type Progress } from "./progress.js";
+import { checkPrivacy, renderPrivacyCsv, renderPrivacyMarkdown } from "./privacy.js";
+import { checkAccess, renderAccessCsv, renderAccessMarkdown } from "./access.js";
 
 export const DELIVERY_MANIFEST = "delivery-manifest.json";
 export const DELIVERY_INDEX = "index.md";
 export const DELIVERY_SCHEMA_VERSION = 1;
 
-export type DeliveryItemId = "assessment" | "dependencies" | "sbom" | "sbom-check" | "secure-coding" | "deploy" | "build";
-export const DELIVERY_ITEMS: DeliveryItemId[] = ["assessment", "dependencies", "sbom", "sbom-check", "secure-coding", "deploy", "build"];
+export type DeliveryItemId = "assessment" | "dependencies" | "sbom" | "sbom-check" | "secure-coding" | "deploy" | "map" | "privacy" | "access" | "build";
+export const DELIVERY_ITEMS: DeliveryItemId[] = ["assessment", "dependencies", "sbom", "sbom-check", "secure-coding", "deploy", "map", "privacy", "access", "build"];
 /** 기본 포함(빌드는 시간이 걸리고 환경 의존이라 지정할 때만) */
 export const DELIVERY_DEFAULT_INCLUDE: DeliveryItemId[] = ["assessment", "dependencies", "sbom", "sbom-check", "secure-coding", "deploy"];
 export const DELIVERY_ITEM_LABEL: Record<DeliveryItemId, string> = {
-  get assessment() { return L("전환 준비도 평가서", "Migration readiness assessment"); }, get dependencies() { return L("의존성 조치 목록", "Dependency action list"); }, get sbom() { return "SBOM(CycloneDX·SPDX)"; }, get "sbom-check"() { return L("SBOM 점검·VEX 초안", "SBOM check and VEX draft"); }, get "secure-coding"() { return L("보안약점 점검(SARIF)", "Secure coding check (SARIF)"); }, get deploy() { return L("컨테이너·배포 산출물", "Container and deployment artifacts"); }, get build() { return L("빌드 결과", "Build result"); },
+  get assessment() { return L("전환 준비도 평가서", "Migration readiness assessment"); }, get dependencies() { return L("의존성 조치 목록", "Dependency action list"); }, get sbom() { return "SBOM(CycloneDX·SPDX)"; }, get "sbom-check"() { return L("SBOM 점검·VEX 초안", "SBOM check and VEX draft"); }, get "secure-coding"() { return L("보안약점 점검(SARIF)", "Secure coding check (SARIF)"); }, get deploy() { return L("컨테이너·배포 산출물", "Container and deployment artifacts"); }, get privacy() { return L("개인정보 파일·처리 흐름표", "Personal data files and flow table"); }, get access() { return L("URL 권한 표·접근 통제 점검", "URL permission table and access control check"); }, get map() { return L("프로젝트 구조 지도(인수인계 표)", "Project structure map (handover tables)"); }, get build() { return L("빌드 결과", "Build result"); },
 };
 
 export interface DeliveryFile { path: string; sha256: string; bytes: number }
@@ -54,6 +57,8 @@ export interface DeliveryDiff {
   vulnerabilities: { added: string[]; resolved: string[] } | null;
   secureCoding: { added: number; resolved: number; from: number | null; to: number | null } | null;
   dependencies: { from: Record<string, number> | null; to: Record<string, number> | null } | null;
+  /** v1.26: 개인정보·접근 통제 점검의 새 항목·해결(두 패키지 모두에 그 항목이 있을 때) */
+  checks?: Partial<Record<"privacy" | "access", { added: number; resolved: number; from: number; to: number }>>;
   /** 비교할 수 없었던 항목과 이유 */
   skipped: string[];
   changed: boolean;
@@ -186,7 +191,8 @@ export function verifyDelivery(dir: string): VerifyDeliveryResult {
 }
 
 // ── 이전 차수 비교 ──────────────────────────────────────
-interface PreviousData { manifest: DeliveryManifest | null; sbom: SbomDocument | null; assessment: AssessmentResult | null; secure: SecureCodingResult | null; dependencies: CheckDependenciesResult | null }
+interface PreviousData { manifest: DeliveryManifest | null; sbom: SbomDocument | null; assessment: AssessmentResult | null; secure: SecureCodingResult | null; dependencies: CheckDependenciesResult | null; /** v1.26 */ privacy?: FpDoc | null; access?: FpDoc | null }
+interface FpDoc { findings?: { fingerprint?: string }[] }
 function readJson<T>(p: string): T | null { try { return fs.existsSync(p) ? (JSON.parse(fs.readFileSync(p, "utf8")) as T) : null; } catch { return null; } }
 export function readDeliveryData(dir: string): PreviousData {
   return {
@@ -195,6 +201,8 @@ export function readDeliveryData(dir: string): PreviousData {
     assessment: readJson<AssessmentResult>(path.join(dir, "assessment", "assessment.json")),
     secure: readJson<SecureCodingResult>(path.join(dir, "secure-coding", "secure-coding.json")),
     dependencies: readJson<CheckDependenciesResult>(path.join(dir, "dependencies", "dependencies.json")),
+    privacy: readJson<FpDoc>(path.join(dir, "privacy", "privacy.json")),
+    access: readJson<FpDoc>(path.join(dir, "access", "access.json")),
   };
 }
 const vulnIds = (d: CheckDependenciesResult | null): Set<string> => new Set((d?.vulnerabilities ?? []).flatMap((v) => v.ids));
@@ -215,14 +223,24 @@ export function diffDeliveries(previousDir: string, prev: PreviousData, cur: Pre
   if (prev.secure && cur.secure) { const a = new Set(prev.secure.findings.map((f) => f.fingerprint)), b = new Set(cur.secure.findings.map((f) => f.fingerprint)); secureCoding = { added: [...b].filter((x) => !a.has(x)).length, resolved: [...a].filter((x) => !b.has(x)).length, from: prev.secure.summary.total, to: cur.secure.summary.total }; }
   else skipped.push(L(`보안약점: ${!prev.secure ? "이전" : "현재"} 패키지에 secure-coding/secure-coding.json 없음`, `Secure coding: secure-coding/secure-coding.json missing in the ${!prev.secure ? "previous" : "current"} package`));
   const dependencies = prev.dependencies && cur.dependencies ? { from: prev.dependencies.summary as unknown as Record<string, number>, to: cur.dependencies.summary as unknown as Record<string, number> } : null;
+  // v1.26: 선택 항목(개인정보·접근 통제) — 두 패키지 모두에 있을 때만 지문으로 비교
+  const checks: NonNullable<DeliveryDiff["checks"]> = {};
+  for (const id of ["privacy", "access"] as const) {
+    const a = prev[id]?.findings, b = cur[id]?.findings;
+    if (!a || !b) continue;
+    if (a.length && !a.some((f) => f.fingerprint)) { skipped.push(L(`${id}: 이전 패키지의 ${id}/${id}.json 에 지문이 없음(v1.26.0 이전에 만든 패키지)`, `${id}: ${id}/${id}.json in the previous package carries no fingerprints (packaged before v1.26.0)`)); continue; }
+    const pa = new Set(a.map((f) => f.fingerprint ?? "")), pb = new Set(b.map((f) => f.fingerprint ?? ""));
+    checks[id] = { added: [...pb].filter((x) => !pa.has(x)).length, resolved: [...pa].filter((x) => !pb.has(x)).length, from: a.length, to: b.length };
+  }
   const changed = !!(
     (grades && (grades.migration.from !== grades.migration.to || grades.supplyChain.from !== grades.supplyChain.to)) ||
     (sbom && (sbom.added.length || sbom.removed.length || sbom.versionChanged.length || sbom.newVulnerabilities.length || sbom.resolvedVulnerabilities.length)) ||
     (vulnerabilities && (vulnerabilities.added.length || vulnerabilities.resolved.length)) ||
     (secureCoding && (secureCoding.added || secureCoding.resolved)) ||
+    Object.values(checks).some((c) => c.added || c.resolved) ||
     (dependencies && JSON.stringify(dependencies.from) !== JSON.stringify(dependencies.to))
   );
-  return { previousDir, previousCreatedAt: prev.manifest?.createdAt ?? null, grades, sbom, vulnerabilities, secureCoding, dependencies, skipped, changed };
+  return { previousDir, previousCreatedAt: prev.manifest?.createdAt ?? null, grades, sbom, vulnerabilities, secureCoding, dependencies, ...(Object.keys(checks).length ? { checks } : {}), skipped, changed };
 }
 
 export function renderDeliveryDiffMarkdown(d: DeliveryDiff): string {
@@ -238,6 +256,7 @@ export function renderDeliveryDiffMarkdown(d: DeliveryDiff): string {
   }
   if (d.vulnerabilities) out.push(L(`## 의존성 취약점(OSV)`, `## Dependency vulnerabilities (OSV)`), ``, L(`- 새로 생김 ${d.vulnerabilities.added.length}${d.vulnerabilities.added.length ? `: ${d.vulnerabilities.added.slice(0, 10).join(", ")}` : ""}`, `- newly found ${d.vulnerabilities.added.length}${d.vulnerabilities.added.length ? `: ${d.vulnerabilities.added.slice(0, 10).join(", ")}` : ""}`), L(`- 해소 ${d.vulnerabilities.resolved.length}${d.vulnerabilities.resolved.length ? `: ${d.vulnerabilities.resolved.slice(0, 10).join(", ")}` : ""}`, `- resolved ${d.vulnerabilities.resolved.length}${d.vulnerabilities.resolved.length ? `: ${d.vulnerabilities.resolved.slice(0, 10).join(", ")}` : ""}`), ``);
   if (d.secureCoding) out.push(L(`## 보안약점`, `## Secure coding findings`), ``, L(`- 총 ${d.secureCoding.from} → ${d.secureCoding.to} · 새 항목 ${d.secureCoding.added} · 해소 ${d.secureCoding.resolved}`, `- total ${d.secureCoding.from} → ${d.secureCoding.to} · new ${d.secureCoding.added} · resolved ${d.secureCoding.resolved}`), ``);
+  for (const [id, c] of Object.entries(d.checks ?? {})) out.push(id === "privacy" ? L(`## 개인정보 보호조치`, `## Personal data safeguards`) : L(`## 접근 통제`, `## Access control`), ``, L(`- 총 ${c.from} → ${c.to} · 새 항목 ${c.added} · 해소 ${c.resolved}`, `- total ${c.from} → ${c.to} · new ${c.added} · resolved ${c.resolved}`), ``);
   if (d.dependencies?.from && d.dependencies.to) {
     out.push(L(`## 의존성 판정`, `## Dependency verdicts`), ``, L(`| 판정 | 이전 | 현재 |`, `| Verdict | Previous | Current |`), `|---|---|---|`);
     for (const k of Object.keys(d.dependencies.to)) out.push(`| ${k} | ${d.dependencies.from[k] ?? 0} | ${d.dependencies.to[k]} |`);
@@ -283,11 +302,11 @@ export async function prepareDelivery(opts: PrepareDeliveryOptions): Promise<Pre
   const staged: Staged = [];
   const put = (relPath: string, content: string | Buffer) => { staged.push({ rel: relPath, content }); return relPath; };
   const json = (v: unknown) => `${JSON.stringify(v, null, 2)}\n`;
-  const ctx: { sbom?: GenerateSbomResult; assessment?: AssessmentResult; secure?: SecureCodingResult; dependencies?: CheckDependenciesResult; deploy?: GenerateDeployResult; build?: BuildRunResult; checkOsv?: Parameters<typeof diffSboms>[3] } = {};
+  const ctx: { sbom?: GenerateSbomResult; assessment?: AssessmentResult; secure?: SecureCodingResult; dependencies?: CheckDependenciesResult; deploy?: GenerateDeployResult; build?: BuildRunResult; privacy?: FpDoc; access?: FpDoc; checkOsv?: Parameters<typeof diffSboms>[3] } = {};
   const prevData = previousDir ? readDeliveryData(previousDir) : null;
 
   // v1.2: 진행 단계 — 실행 순서대로의 항목 + 패키지 기록. 취소는 항목 경계에서 확인하고 AbortError 를 그대로 전달한다(아무것도 쓰지 않음)
-  const RUN_ORDER: DeliveryItemId[] = ["sbom", "sbom-check", "dependencies", "secure-coding", "assessment", "deploy", "build"];
+  const RUN_ORDER: DeliveryItemId[] = ["sbom", "sbom-check", "dependencies", "secure-coding", "assessment", "deploy", "map", "privacy", "access", "build"];
   const planned = RUN_ORDER.filter((id) => include.includes(id));
   const steps = [...planned, "write package"];
   const prog = stepper(opts.progress, steps);
@@ -378,6 +397,29 @@ export async function prepareDelivery(opts: PrepareDeliveryOptions): Promise<Pre
     item.files.push(put("deploy/deploy.md", `${renderDeployMarkdown(r)}\n`));
     item.summary = { files: r.files.length, runtime: r.profile?.runtime ?? r.workspace?.kind ?? null, ...(r.workspace ? { services: r.workspace.services.length } : {}) };
   });
+  if (include.includes("map")) await run("map", async (item) => {
+    const r = buildProjectMap({ projectDir });
+    const h = handoverTables(r);
+    item.files.push(put("map/project-map.md", `${renderProjectMapMarkdown(r, 1000)}\n`), put("map/project-map.json", json({ ...r, handover: h })));
+    const csv = (rows: string[][]) => rows.map((row) => row.map((c) => `"${c.replace(/"/g, '""')}"`).join(",")).join("\n") + "\n";
+    item.files.push(put("map/screens.csv", csv([["url", "method", "controller", "views", "component"], ...h.screens.map((s) => [s.url, s.method, s.controller, s.views.join(" "), s.component ?? ""])])));
+    item.files.push(put("map/programs.csv", csv([["controller", "services", "daos", "mappers", "component"], ...h.programs.map((s) => [s.controller, s.services.join(" "), s.daos.join(" "), s.mappers.join(" "), s.component ?? ""])])));
+    item.files.push(put("map/db-access.csv", csv([["table", "C", "R", "U", "D"], ...h.dbAccess.map((s) => [s.table, s.C.join(" "), s.R.join(" "), s.U.join(" "), s.D.join(" ")])])));
+    item.summary = { tables: r.summary.tables, mappers: r.summary.mappers, urls: r.summary.urls, views: r.summary.views, orphanMappers: r.summary.orphanMappers, unresolvedRate: r.summary.unresolvedRate };
+  });
+  // v1.21: 개인정보 파일·처리 흐름표·보호조치 점검(선택 항목)
+  if (include.includes("privacy")) await run("privacy", async (item) => {
+    const r = checkPrivacy({ projectDir });
+    ctx.privacy = r;
+    item.files.push(put("privacy/privacy.md", `${renderPrivacyMarkdown(r, 1000)}\n`), put("privacy/privacy.json", json(r)), put("privacy/personal-data-files.csv", renderPrivacyCsv(r)));
+    item.summary = { tables: r.summary.tables, columns: r.summary.columns, uniqueIdTables: r.summary.uniqueIdTables, high: r.summary.high, medium: r.summary.medium };
+  });
+  if (include.includes("access")) await run("access", async (item) => {
+    const r = checkAccess({ projectDir });
+    ctx.access = r;
+    item.files.push(put("access/access.md", `${renderAccessMarkdown(r, 1000)}\n`), put("access/access.json", json(r)), put("access/url-permissions.csv", renderAccessCsv(r)));
+    item.summary = { handlers: r.summary.handlers, writes: r.summary.writes, writesWithoutCheck: r.summary.writesWithoutCheck, high: r.summary.high, medium: r.summary.medium, low: r.summary.low };
+  });
   if (include.includes("build")) await run("build", async (item) => {
     const sub = subFor("build");
     const r = await runBuild({ projectDir, goal: "package", timeoutMs: opts.timeoutMs ?? 900_000, runner: opts.runner, now, ...(sub ? { progress: sub } : {}) });
@@ -391,7 +433,7 @@ export async function prepareDelivery(opts: PrepareDeliveryOptions): Promise<Pre
   // 이전 차수 비교
   let diff: DeliveryDiff | undefined;
   if (previousDir && prevData) {
-    diff = diffDeliveries(previousDir, prevData, { manifest: null, sbom: ctx.sbom?.bom ?? null, assessment: ctx.assessment ?? null, secure: ctx.secure ?? null, dependencies: ctx.dependencies ?? null }, ctx.checkOsv);
+    diff = diffDeliveries(previousDir, prevData, { manifest: null, sbom: ctx.sbom?.bom ?? null, assessment: ctx.assessment ?? null, secure: ctx.secure ?? null, dependencies: ctx.dependencies ?? null, privacy: ctx.privacy ?? null, access: ctx.access ?? null }, ctx.checkOsv);
     put("diff.md", `${renderDeliveryDiffMarkdown(diff)}\n`);
     put("diff.json", json(diff));
   }

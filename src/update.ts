@@ -15,6 +15,8 @@ import { readManifest } from "./manifest.js";
 import { loadCatalog } from "./catalog.js";
 import { detectWorkspace, isMultiModule, moduleOf } from "./workspace.js";
 import { L, tr } from "./lang.js";
+import { planJunit6Items, planRequestMatcherItems } from "./request-matcher.js";
+import { loadDependencyBaseline, managedAlternative, managedVersionIn, parentImportsBomFor } from "./dependencies.js";
 import {
   applyTextEdits, lineAt, linkBuildError, loadMigrationRules, parsePomDeps, parsePomProperties, versionBelow, walkProjectFiles,
   type ApplyFilePlan, type MigrateResult, type MigrationItem, type SourceEra, type TextEdit, type VerifyLink, type VerifyWorkItem,
@@ -22,10 +24,10 @@ import {
 
 // ── 규칙 ──────────────────────────────────────────────
 /** 변경 근거 — git 태그 비교, 또는 v1.3 태그 없는 버전의 저장소 sources jar 비교 */
-export type UpdateEvidence = { fromTag: string; toTag: string } | { kind: "maven-sources"; from: string; to: string };
-export interface UpdateChange { id: string; since: string; kind: "api" | "behavior"; classes: string[]; summary: string; reason: string; action: "manual"; evidence: UpdateEvidence }
+export type UpdateEvidence = { fromTag: string; toTag: string } | { kind: "maven-sources"; from: string; to: string; branch?: string; commit?: string };
+export interface UpdateChange { id: string; since: string; kind: "api" | "behavior"; classes: string[]; /** v1.18: 이 artifact 를 의존성으로 선언했으면 클래스 참조 없이도 보고(Boot 스타터처럼 코드가 직접 부르지 않는 모듈) */ artifacts?: string[]; summary: string; reason: string; action: "manual"; evidence: UpdateEvidence }
 /** v1.3: GitHub 태그·공식 공지 없이 저장소에만 배포된 버전 */
-export interface ProvisionalVersion { version: string; kind: "maven-sources"; reason: string; reason_en?: string }
+export interface ProvisionalVersion { version: string; kind: "maven-sources"; reason: string; reason_en?: string; branch?: string; /** v1.28: 근거로 삼은 프리릴리스 태그(예: v5.1.0-Beta-2) */ tag?: string; prerelease?: boolean; commit?: string }
 export interface UpdateParent { kind: "web" | "boot"; groupId: string; artifactId: string; versions: Record<string, { bootParent?: string; properties: Record<string, string> }> }
 export interface UpdateRules {
   schemaVersion: number;
@@ -56,7 +58,7 @@ export const recommendedVersion = (rules: UpdateRules = loadUpdateRules()): stri
 export const provisionalOf = (version: string, rules: UpdateRules = loadUpdateRules()): ProvisionalVersion | null => rules.provisional?.find((p) => p.version === version) ?? null;
 
 // ── 결과 타입 ─────────────────────────────────────────
-export type UpdateKind = "parent-version" | "rte-version" | "parent-property" | "rte-change" | "component-update" | "duplicate-dependency";
+export type UpdateKind = "parent-version" | "rte-version" | "parent-property" | "rte-change" | "component-update" | "duplicate-dependency" | "deprecated-api" | "library-change" | "unmanaged-dependency";
 export interface UpdateInfo {
   /** 프로젝트의 실효 RTE 버전 — (버전 속성 또는 parent 관리 버전)과 RTE 의존성 리터럴 버전 중 가장 낮은 것 */
   from: string | null;
@@ -105,7 +107,7 @@ export function planPomUpdate(rel: string, text: string, target: string, rules: 
       parent = { kind: p.kind, groupId: p.groupId, artifactId: p.artifactId, version: vm[2], to: target };
       if (versionBelow(vm[2], target) === true) {
         const start = base + (vm.index ?? 0) + "<version>".length + vm[1].length;
-        items.push({ file: rel, line: lineAt(text, start), kind: "parent-version", from: `${g}:${a}:${vm[2]}`, to: `${g}:${a}:${target}`, action: "auto", reason: provisionalOf(target, rules) ? L(`공식 parent ${target}(저장소 배포, GitHub 태그 없음) — parent 가 RTE·Spring·Jakarta 의존성 버전을 함께 관리한다`, `Official parent ${target} (published to the repository, no GitHub tag) — the parent also manages RTE, Spring and Jakarta dependency versions`) : L(`공식 parent 최신 ${recommendedVersion(rules)} — parent 가 RTE·Spring·Jakarta 의존성 버전을 함께 관리한다`, `Latest official parent ${recommendedVersion(rules)} — the parent also manages RTE, Spring and Jakarta dependency versions`), edits: [{ start, end: start + vm[2].length, replacement: target }] });
+        items.push({ file: rel, line: lineAt(text, start), kind: "parent-version", from: `${g}:${a}:${vm[2]}`, to: `${g}:${a}:${target}`, action: "auto", reason: provisionalOf(target, rules) ? L(`공식 parent ${target}(공식 템플릿이 쓰는 버전 · 실행환경 저장소의 Final 태그는 아직 없음) — parent 가 RTE·Spring·Jakarta 의존성 버전을 함께 관리한다`, `Official parent ${target} (used by the official templates; no Final tag in the runtime repository yet) — the parent also manages RTE, Spring and Jakarta dependency versions`) : L(`공식 parent 최신 ${recommendedVersion(rules)} — parent 가 RTE·Spring·Jakarta 의존성 버전을 함께 관리한다`, `Latest official parent ${recommendedVersion(rules)} — the parent also manages RTE, Spring and Jakarta dependency versions`), edits: [{ start, end: start + vm[2].length, replacement: target }] });
       }
       // parent 가 관리하는 속성을 예전 parent 의 기본값 그대로 덮어쓴 것 → 목표 parent 값으로
       const oldProps = p.versions[vm[2]]?.properties;
@@ -141,10 +143,40 @@ export function planPomUpdate(rel: string, text: string, target: string, rules: 
     items.push({ file: rel, line: d.line, kind: "rte-version", from: `${d.groupId}:${d.artifactId}:${d.version}`, to: `${d.groupId}:${d.artifactId}:${target}`, action: "auto", reason: L(`RTE ${target} 기준`, `RTE ${target} baseline`), edits: [{ start: d.vSpan.start, end: d.vSpan.end, replacement: target }] });
   }
   items.push(...duplicateDependencyItems(rel, text));
+  if (parent && parentVersion) items.push(...unmanagedDependencyItems(rel, text, parent.kind, parentVersion, target));
   // 실효 버전 = (버전 속성 또는 parent 가 관리하는 버전)과 리터럴 버전 중 가장 낮은 것
   const managed = propVersion ?? (parentVersion && /^5\./.test(parentVersion) ? parentVersion : null);
   const effective = [...(managed ? [managed] : []), ...literal].sort((a, b) => (versionBelow(a, b) ? -1 : versionBelow(b, a) ? 1 : 0))[0] ?? null;
   return { parent, effective, items };
+}
+
+/**
+ * v1.28: 지금 parent 는 관리하지만 목표 parent 는 관리하지 않는 좌표를 버전 없이 선언한 경우 — 갱신하면 Maven 이
+ * "dependencies.dependency.version is missing" 으로 프로젝트를 읽지 않는다(예: web 5.0.2 → 5.1.0 의 commons-fileupload2-jakarta-servlet6 —
+ * 5.1.0 parent 는 Servlet 5 계열인 …-servlet5 를 관리). 같은 pom 에서 버전을 정했거나(dependencyManagement 포함) import BOM 이 관리할 수 있는 좌표는 뺀다.
+ */
+export function unmanagedDependencyItems(rel: string, text: string, kind: "web" | "boot", fromVersion: string, target: string): MigrationItem[] {
+  const from = loadDependencyBaseline(fromVersion), to = loadDependencyBaseline(target);
+  if (from === to) return [];
+  const deps = parsePomDeps(text);
+  const versioned = new Set(deps.filter((d) => d.version).map((d) => `${d.groupId}:${d.artifactId}`));
+  const imported = deps.filter((d) => d.scope === "import").map((d) => d.groupId);
+  const out: MigrationItem[] = [];
+  for (const d of deps) {
+    const key = `${d.groupId}:${d.artifactId}`;
+    if (d.version || versioned.has(key) || imported.some((b) => d.groupId === b || d.groupId.startsWith(`${b}.`) || b.startsWith(`${d.groupId}.`))) continue;
+    const was = managedVersionIn(from, kind, d.groupId, d.artifactId);
+    if (!was || managedVersionIn(to, kind, d.groupId, d.artifactId) || parentImportsBomFor(to, kind, d.groupId)) continue;
+    const alt = managedAlternative(to, kind, d.groupId, d.artifactId);
+    out.push({
+      file: rel, line: d.line, kind: "unmanaged-dependency", from: `${key} (${L(`${fromVersion} parent 관리 ${was}`, `managed ${was} by the ${fromVersion} parent`)})`,
+      to: alt ? `${d.groupId}:${alt.artifactId} (${alt.version})` : `${key}:${was}`, action: "manual",
+      reason: alt
+        ? L(`${target} parent 는 이 좌표를 관리하지 않습니다 — 버전 없이 두면 빌드가 실패합니다. 이 parent 가 관리하는 ${alt.artifactId}(${alt.version})로 바꾸거나 버전을 명시하세요(대안이 API 계열이 다를 수 있어 자동으로 바꾸지 않음)`, `The ${target} parent does not manage this coordinate — left without a version the build fails. Switch to ${alt.artifactId} (${alt.version}), which this parent manages, or declare a version (not changed automatically: the alternative may target a different API line)`)
+        : L(`${target} parent 는 이 좌표를 관리하지 않습니다 — 버전 없이 두면 빌드가 실패합니다. 지금 parent 의 관리 버전(${was})을 명시하거나 목표 버전과 맞는 버전을 정하세요`, `The ${target} parent does not manage this coordinate — left without a version the build fails. Declare the version the current parent manages (${was}) or one that fits the target`),
+    });
+  }
+  return out;
 }
 
 /**
@@ -260,6 +292,8 @@ export function updateProject(opts: UpdateOptions): UpdateResult {
   const effectives: string[] = [];
   let legacy = false;
   const sources: { rel: string; text: string }[] = [];
+  const buildFiles: { rel: string; text: string; gradle: boolean }[] = [];
+  const testSources: { rel: string; text: string }[] = [];
   let scanned = 0;
   for (const abs of files) {
     let st: fs.Stats;
@@ -273,6 +307,7 @@ export function updateProject(opts: UpdateOptions): UpdateResult {
     const base = path.basename(abs);
     if (base === "pom.xml") {
       if (/<groupId>\s*egovframework\.rte\s*<\/groupId>/.test(text)) legacy = true;
+      buildFiles.push({ rel, text, gradle: false });
       const plan = planPomUpdate(rel, text, target, rules);
       if (plan.parent) { if (rel === "pom.xml") rootParent = plan.parent; else if (!modParent || versionBelow(plan.parent.version, modParent.version) === true) modParent = plan.parent; }
       if (plan.effective) effectives.push(plan.effective);
@@ -281,6 +316,7 @@ export function updateProject(opts: UpdateOptions): UpdateResult {
     }
     if (base === "build.gradle" || base === "build.gradle.kts") {
       if (/egovframework\.rte/.test(text)) legacy = true;
+      buildFiles.push({ rel, text, gradle: true });
       const plan = planGradleUpdate(rel, text, target);
       if (plan.effective) effectives.push(plan.effective);
       if (plan.parentVersion && (!parent || versionBelow(plan.parentVersion, parent.version) === true)) parent = { kind: "boot", groupId: "org.egovframe.boot", artifactId: "egovframe-boot-starter-parent", version: plan.parentVersion, to: target };
@@ -288,6 +324,9 @@ export function updateProject(opts: UpdateOptions): UpdateResult {
       continue;
     }
     if (SOURCE_EXT.has(path.extname(abs)) && text.includes("org.egovframe.rte")) sources.push({ rel, text });
+    // v1.18: Spring Security 6.5 폐기 예정 RequestMatcher(목표 버전과 무관 — 5.x parent 는 모두 6.5.x)
+    if (base.endsWith(".java") && !/(^|\/)src\/test\//.test(rel)) items.push(...planRequestMatcherItems(rel, text));
+    if (base.endsWith(".java") && /(^|\/)src\/test\//.test(rel)) testSources.push({ rel, text });
   }
   parent = rootParent ?? modParent ?? parent;
   const from = effectives.sort((a, b) => (versionBelow(a, b) ? -1 : versionBelow(b, a) ? 1 : 0))[0] ?? null;
@@ -298,6 +337,8 @@ export function updateProject(opts: UpdateOptions): UpdateResult {
     notes.push(L(`5.x 이전 좌표의 프로젝트입니다 — 먼저 target="5.x" 로 전환(migrate_egovframe_project)한 뒤 갱신하세요.`, `This project uses pre-5.x coordinates — migrate it first with target="5.x" (migrate_egovframe_project), then update.`));
     return result([], { from: diag.egovVersion, to: target, parent, changes: [], unreferencedChanges: 0, components: null }, diag.egovVersion && /^4\./.test(diag.egovVersion) ? "4.x" : "3.x");
   }
+  // v1.26.3: 프로젝트가 목표보다 높으면(5.1.0 템플릿으로 만든 프로젝트에 기본 목표 5.0.2) 내리지 않는다 — 계획 항목은 원래도 올리는 것만 만든다
+  if (from && versionBelow(target, from) === true) notes.push(L(`이 프로젝트의 RTE 버전(${from})이 ${opts.target ? "지정한" : "기본"} 목표(${target})보다 높습니다 — 내리는 갱신은 하지 않습니다. 목표 ${target} 기준으로는 바꿀 것이 없습니다.`, `This project's RTE version (${from}) is higher than the ${opts.target ? "given" : "default"} target (${target}) — downgrades are not performed; nothing to change for target ${target}.`));
   if (!from) notes.push(L("빌드 파일에서 5.x RTE 버전(parent·버전 속성·의존성)을 찾지 못했습니다 — 변경 API 참조는 구간 전체(5.0.0 이후)로 봅니다.", "No 5.x RTE version (parent, version property or dependency) found in the build files — changed-API references are checked over the whole range (since 5.0.0)."));
 
   // 바뀐 API·동작 참조(manual)
@@ -315,7 +356,25 @@ export function updateProject(opts: UpdateOptions): UpdateResult {
         break;
       }
     }
-    if (hitFiles.size) changes.push({ id: c.id, since: c.since, kind: c.kind, summary: tr(c, "summary"), files: hitFiles.size });
+    // v1.18: 코드가 직접 부르지 않는 모듈(Boot 스타터 등)은 의존성 선언으로 본다
+    for (const a of c.artifacts ?? []) {
+      for (const b of buildFiles) {
+        const src = b.gradle ? b.text : b.text.replace(/<!--[\s\S]*?-->/g, (m) => m.replace(/[^\n]/g, " "));
+        const m = (b.gradle ? new RegExp(`['":]${escapeRe(a)}(?=[:'"])`) : new RegExp(`<artifactId>\\s*${escapeRe(a)}\\s*</artifactId>`)).exec(src);
+        if (!m || hitFiles.has(`${b.rel}#${a}`)) continue;
+        hitFiles.add(`${b.rel}#${a}`);
+        items.push({ file: b.rel, line: lineAt(src, m.index), kind: "rte-change", from: a, to: null, action: "manual", reason: `[${c.since} ${c.kind === "api" ? L("API 변경", "API change") : L("동작 변경", "behavior change")}] ${tr(c, "summary")} — ${tr(c, "reason")}` });
+      }
+    }
+    if (hitFiles.size) changes.push({ id: c.id, since: c.since, kind: c.kind, summary: tr(c, "summary"), files: new Set([...hitFiles].map((x) => x.split("#")[0])).size });
+  }
+
+  // v1.18: parent 가 JUnit Jupiter 를 6 으로 올리는 구간 — org.junit.jupiter.api.MediaType 이 생겨 와일드카드 import 가 겹치면 테스트 컴파일 오류
+  const junitMajor = (v: string | null | undefined): number | null => { if (!v) return null; const p = rules.parents.find((x) => x.kind === (parent?.artifactId === "egovframe-web-config-parent" ? "web" : "boot"))?.versions[v]?.properties["junit-jupiter.version"]; return p ? Number(p.split(".")[0]) : 5; };
+  const jTo = junitMajor(target), jFrom = junitMajor(from) ?? 5;
+  if (jTo !== null && jTo >= 6 && jFrom < 6) {
+    for (const t of testSources) items.push(...planJunit6Items(t.rel, t.text));
+    if (testSources.length) notes.push(L(`목표 ${target} 의 parent 는 JUnit Jupiter 를 ${jFrom}.x → ${jTo}.x 로 올립니다 — org.junit.jupiter.api.MediaType 이 새로 생겨 org.springframework.http.* 와 와일드카드로 함께 import 한 테스트는 'reference to MediaType is ambiguous' 로 컴파일되지 않습니다(자동: 단일 import 추가). 그 밖의 JUnit 6 변경(폐기 API 제거)은 verify=true 로 확인하세요.`, `The ${target} parent raises JUnit Jupiter ${jFrom}.x → ${jTo}.x — the new org.junit.jupiter.api.MediaType makes tests that wildcard-import it together with org.springframework.http.* fail with 'reference to MediaType is ambiguous' (auto: add a single-type import). Check other JUnit 6 changes (removed deprecated APIs) with verify=true.`));
   }
 
   // 공통컴포넌트
@@ -338,8 +397,8 @@ export function updateProject(opts: UpdateOptions): UpdateResult {
   }
   // v1.3: 태그 없는 버전 — 목표로 골랐으면 근거를, 더 새 버전이 있으면 안내를 남긴다
   const prov = provisionalOf(target, rules);
-  if (prov) notes.push(L(`목표 ${target} 은 표준프레임워크 Maven 저장소에 배포됐지만 GitHub 태그·공식 공지가 없습니다 — 변경 근거는 저장소 sources jar 비교입니다(${tr(prov, "reason")}). 태그가 나오면 규칙을 다시 만듭니다.`, `Target ${target} is published to the eGovFrame Maven repository but has no GitHub tag or official announcement — the change evidence is a comparison of the repository sources jars (${tr(prov, "reason")}). The rules will be regenerated once the tag appears.`));
-  else for (const p of rules.provisional ?? []) if (versionBelow(target, p.version) === true) notes.push(L(`${p.version} 이 저장소에 배포돼 있습니다(GitHub 태그 없음) — target="${p.version}" 으로 그 버전까지의 갱신 항목도 볼 수 있습니다.`, `${p.version} is published to the repository (no GitHub tag) — target="${p.version}" also shows the update items up to that version.`));
+  if (prov) notes.push(L(`목표 ${target} 은 공식 템플릿·Initializr 가 이미 쓰는 버전이지만 실행환경 저장소(egovframe-runtime)에 Final 태그가 아직 없습니다 — 변경 근거는 저장소 sources jar 비교입니다(${tr(prov, "reason")}). 태그가 나오면 규칙을 다시 만듭니다.`, `Target ${target} is already used by the official templates and Initializr, but the runtime repository (egovframe-runtime) has no Final tag yet — the change evidence is a comparison of the repository sources jars (${tr(prov, "reason")}). The rules will be regenerated once the tag appears.`));
+  else for (const p of rules.provisional ?? []) if (versionBelow(target, p.version) === true) notes.push(L(`공식 템플릿·Initializr 는 ${p.version} 을 씁니다(실행환경 저장소의 Final 태그는 아직 없음) — target="${p.version}" 으로 그 버전까지의 갱신 항목도 볼 수 있습니다.`, `The official templates and Initializr use ${p.version} (no Final tag in the runtime repository yet) — target="${p.version}" also shows the update items up to that version.`));
   return result(items, { from, to: target, parent, changes, unreferencedChanges: inRange.length - changes.length, components }, sourceEra);
 
   function result(list: MigrationItem[], update: UpdateInfo, era: SourceEra): UpdateResult {
@@ -448,7 +507,7 @@ export async function verifyUpdate(opts: UpdateVerifyOptions): Promise<UpdateVer
 
 // ── 렌더링 ────────────────────────────────────────────
 const KIND_LABEL: Record<string, () => string> = {
-  "parent-version": () => L("parent 버전", "parent version"), "rte-version": () => L("RTE 버전", "RTE version"), "parent-property": () => L("parent 관리 속성", "parent-managed property"), "rte-change": () => L("바뀐 RTE API·동작", "changed RTE API/behavior"), "component-update": () => L("공통컴포넌트 최신 유지", "common components update"), "duplicate-dependency": () => L("중복 의존성 선언", "duplicate dependency declaration"),
+  "parent-version": () => L("parent 버전", "parent version"), "rte-version": () => L("RTE 버전", "RTE version"), "parent-property": () => L("parent 관리 속성", "parent-managed property"), "rte-change": () => L("바뀐 RTE API·동작", "changed RTE API/behavior"), "component-update": () => L("공통컴포넌트 최신 유지", "common components update"), "unmanaged-dependency": () => L("관리에서 빠진 의존성", "dependency no longer managed"), "duplicate-dependency": () => L("중복 의존성 선언", "duplicate dependency declaration"), "deprecated-api": () => L("폐기 예정 API", "deprecated API"), "library-change": () => L("parent 가 올린 라이브러리 변경", "library change brought by the parent"),
 };
 export const updateKindLabel = (k: string): string => KIND_LABEL[k]?.() ?? k;
 
