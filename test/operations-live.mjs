@@ -52,7 +52,6 @@ try {
     .replace(/^Globals\.fileUpload\.maxRequestSize = .*$/m, "Globals.fileUpload.maxRequestSize = 52428800"));
   edit("src/main/resources/log4j2.xml", (t) => t.replace(/level="DEBUG"/g, 'level="INFO"'));
   edit("src/main/resources/egovframework/spring/com/context-datasource.xml", (t) => t.replace(/<property name="maximumPoolSize" value="10"\/>/g, '<property name="maximumPoolSize" value="10"/>\n        <property name="connectionTimeout" value="5000"/>\n        <property name="maxLifetime" value="1200000"/>'));
-  edit("src/main/webapp/WEB-INF/web.xml", (t) => t.replace(/<session-timeout>60<\/session-timeout>/, "<session-timeout>30</session-timeout>"));
   const after = await m.checkOperations({ projectDir: p });
   info(`portal-site 제안 적용 뒤: ${after.grade.grade} · 미달 ${failed(after)}`);
   assert(["A", "B"].includes(after.grade.grade) && !failed(after).includes("sql-logging-driver") && !failed(after).includes("debug-log-level") && !failed(after).includes("pool-timeouts-missing") && !failed(after).includes("upload-limits"), `제안 적용 뒤 등급 ${after.grade.grade}(내장 HSQL 은 테스트 기동을 위해 남겨 둠 — embedded-db·AutoInit 만 남음)`);

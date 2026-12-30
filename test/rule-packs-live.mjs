@@ -28,9 +28,13 @@ try {
   assert(lp.name === "sample-org" && list.summary.fromPacks === 3 && list.rules.filter((r) => r.source === "sample-org").map((r) => r.id).sort().join() === "banned:org.hsqldb:hsqldb,org-catch-generic-exception,session-timeout", `예시 팩 로드 — 팩이 정한 규칙 3(보안 규칙 1·운영 임계값 1·금지 좌표 1), 지문 ${lp.sha256.slice(0, 12)}`);
 
   const dirs = [];
-  // 실측(2026-11-16): [팩 보안 규칙 건수, 세션 규칙 상태(팩 없음→팩), 금지 좌표 건수] — web·boot-web 은 세션 설정이 없어 원래 미달, simple-homepage 는 30분이라 통과
-  // 보안 규칙 건수는 고정하지 않는다 — 템플릿 저장소는 기본 브랜치로 받아 upstream 이 고칠 때마다 달라진다
-  // (2026-11-27 공식 템플릿의 5.1.0 갱신으로 enterprise-business 10 → 11). 소스에서 직접 센 값과 대조한다.
+  // 저장소의 Classic 템플릿은 실제 web.xml 설정을 기본 60분·기관 30분 기준과 독립적으로 대조합니다.
+  const sessionExpectation = (dir) => {
+    const xml = readFileSync(path.join(dir, "src/main/webapp/WEB-INF/web.xml"), "utf8").replace(/<!--[\s\S]*?-->/g, "");
+    const minutes = Number(xml.match(/<session-timeout>\s*(\d+)\s*<\/session-timeout>/)?.[1]);
+    if (!(minutes > 0)) throw new Error(`${dir}: 양수인 세션 제한 시간이 필요합니다.`);
+    return minutes <= 30 ? "pass→pass" : minutes <= 60 ? "pass→fail" : "fail→fail";
+  };
   const CATCH_RE = /catch\s*\(\s*(final\s+)?Exception\s+\w+\s*\)/;
   // 주석·문자열을 지운 코드만 남기는 작은 어휘 분석("/css/**" 같은 문자열 안의 주석 기호에 속지 않게) — 점검 도구의 구현과 따로 쓴 것
   const codeOnly = (src) => { let out = "", st = "code"; for (let i = 0; i < src.length; i++) { const ch = src[i], nx = src[i + 1];
@@ -40,8 +44,8 @@ try {
     else { if (ch === "\\") i++; else if ((st === "str" && ch === '"') || (st === "chr" && ch === "'")) st = "code"; else if (ch === "\n") { st = "code"; out += ch; } } }
     return out; };
   const countCatch = (dir) => { let c = 0; const walk = (d) => { for (const e of readdirSync(d, { withFileTypes: true })) { const p = path.join(d, e.name); if (e.isDirectory()) { if (!["target", "build", "node_modules"].includes(e.name) && !e.name.startsWith(".")) walk(p); } else if (e.name.endsWith(".java")) for (const ln of codeOnly(readFileSync(p, "utf8")).split(/\r?\n/)) if (CATCH_RE.test(ln)) c++; } }; walk(dir); return c; };
-  const expected = { web: [null, "pass→pass", 1], "boot-web": [null, "fail→fail", 1], "simple-backend": [null, "pass→fail", 1], "simple-homepage": [null, "pass→pass", 1], "portal-site": [null, "pass→fail", 1], "enterprise-business": [null, "pass→fail", 1] };
-  for (const t of Object.keys(expected)) {
+  const fixedSessions = { web: "pass→pass", "boot-web": "fail→fail", "simple-backend": "pass→fail" };
+  for (const t of [...Object.keys(fixedSessions), "simple-homepage", "portal-site", "enterprise-business"]) {
     const c = await m.createProject({ template: t, projectName: `rp-${t}`, groupId: "egovframework.example", outputDir: root, database: "hsql" });
     const dir = c.projectPath; dirs.push(dir);
     const s0 = await m.checkSecureCoding({ projectDir: dir }), s1 = await m.checkSecureCoding({ projectDir: dir, rulePacks: [pack] });
@@ -51,13 +55,13 @@ try {
     const st = (r) => r.rules.find((x) => x.rule === "session-timeout")?.status ?? "없음";
     const banned = d1.findings.filter((f) => f.source === "sample-org");
     info(`${t}: 보안 ${s0.summary.total} → ${s1.summary.total}(팩 ${mine.length}) · 세션 ${st(o0)}→${st(o1)} · 운영 등급 ${o0.grade.grade}→${o1.grade.grade} · 금지 좌표 ${banned.length} · replace ${d0.summary.replace}→${d1.summary.replace}`);
-    const [, expSession, expBanned] = expected[t];
+    const expSession = fixedSessions[t] ?? sessionExpectation(dir);
     const expCatch = countCatch(dir);
     assert(mine.length === expCatch && s1.summary.total === s0.summary.total + mine.length && mine.every((f) => f.rule === "org-catch-generic-exception" && f.severity === "low") && s1.rulePacks[0].sha256 === lp.sha256, `${t}: 보안약점 — 팩 규칙 ${mine.length}건(소스에서 직접 센 ${expCatch}건과 같음)이 출처와 함께, 동봉 규칙의 결과는 그대로`);
     // 독립 확인: 보고한 줄에 실제로 catch (Exception …) 가 있다
     assert(mine.every((f) => /catch\s*\(\s*(final\s+)?Exception\s+\w+\s*\)/.test(readFileSync(path.join(dir, f.file), "utf8").split(/\r?\n/)[f.line - 1] ?? "")), `${t}: 독립 확인 — 보고한 ${mine.length}줄에 catch (Exception …)`);
     assert(`${st(o0)}→${st(o1)}` === expSession && (st(o1) !== "fail" || (o1.rules.find((x) => x.rule === "session-timeout").source === "sample-org" && o1.findings.some((f) => f.rule === "session-timeout" && f.source === "sample-org"))) && o1.rules.length === o0.rules.length, `${t}: 운영 — 세션 임계값 30분: ${st(o0)}→${st(o1)}(기대 ${expSession})`);
-    assert(banned.length === expBanned && banned.every((f) => f.artifactId === "hsqldb" && f.status === "replace" && f.note.includes("[sample-org]")) && d1.summary.replace === d0.summary.replace + banned.filter((f) => d0.findings.find((x) => x.file === f.file && x.artifactId === f.artifactId && x.line === f.line)?.status !== "replace").length, `${t}: 의존성 — 금지 좌표 hsqldb ${banned.length}건 → replace(출처·사유)`);
+    assert(banned.length === 1 && banned.every((f) => f.artifactId === "hsqldb" && f.status === "replace" && f.note.includes("[sample-org]")) && d1.summary.replace === d0.summary.replace + banned.filter((f) => d0.findings.find((x) => x.file === f.file && x.artifactId === f.artifactId && x.line === f.line)?.status !== "replace").length, `${t}: 의존성 — 금지 좌표 hsqldb ${banned.length}건 → replace(출처·사유)`);
   }
 
   // (3) 포트폴리오·평가서 — 환경 변수로
