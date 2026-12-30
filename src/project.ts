@@ -8,6 +8,7 @@ import { COMPONENTS_DOWNLOAD_TIMEOUT_MS, DOWNLOAD_TIMEOUT_MS, fetchWithTimeout }
 import { applyTextEdits, versionBelow } from "./migrate.js";
 import { loadUpdateRules, planPomUpdate, provisionalOf, recommendedVersion } from "./update.js";
 import { planJunit6Items } from "./request-matcher.js";
+import { BOOT_WEB_TEST, bootLabel, bootWebPom, type BootVersion } from "./boot4.js";
 
 /** v0.46 alignParent: pom 텍스트의 5.x parent·RTE 버전을 최신 5.0.x 로 맞춘다(순수 함수). v1.18: target 으로 다른 5.x 버전(예: 5.1.0) */
 export function alignPom(pom: string, target?: string): { text: string; aligned: { from: string; to: string }[] } {
@@ -443,6 +444,8 @@ export interface CreateOptions {
   alignParent?: boolean;
   /** v1.18: 생성 직후 pom 의 5.x parent·RTE 버전을 이 버전으로(update-rules 의 versions 중 하나, 예: "5.1.0"). alignParent 를 함의 */
   rteVersion?: string;
+  /** 지문을 확인한 boot-web만 Spring Boot 4로 전환합니다. */
+  bootVersion?: BootVersion;
   /** fault-injection 회귀 테스트 전용. MCP 스키마에는 노출하지 않는다. */
   faultInjection?: "after-extract" | "after-customize";
 }
@@ -511,6 +514,10 @@ export async function createProjectInternal(opts: CreateOptions, transactionStag
   const updateRules = loadUpdateRules();
   if (opts.rteVersion !== undefined && !updateRules.versions.includes(opts.rteVersion)) throw new Error(`rteVersion 은 ${updateRules.versions.join("·")} 중 하나여야 합니다: ${opts.rteVersion}`);
   const alignTo: string | null = opts.rteVersion ?? (opts.alignParent ? recommendedVersion(updateRules) : null);
+  const boot = opts.bootVersion;
+  const bootNote = boot === undefined ? undefined : `pom.xml: ${bootLabel(boot)} · BootWebTest 내장 HSQL 게시글 조회 시험 추가`;
+  if (boot && (opts.template !== "boot-web" || opts.ref !== undefined || opts.database !== "hsql" || (alignTo && alignTo !== tpl.rteVersion)))
+    throw new Error("bootVersion은 ref 없이 고정 boot-web 5.1.0과 내장 hsql을 사용할 때만 선택할 수 있습니다.");
 
   // v1.27: rteVersion 이 템플릿의 고정 버전보다 낮으면 그 버전의 고정 커밋(5.1.0 갱신 전)을 받는다. ref 를 직접 주면 고르지 않는다.
   const pin = opts.ref ? null : selectTemplatePin(String(opts.template), opts.rteVersion);
@@ -598,6 +605,7 @@ export async function createProjectInternal(opts: CreateOptions, transactionStag
           customized.push(`pom.xml 5.x 버전 맞춤(${alignTo}): ${plan.aligned.map((x) => `${x.from} → ${x.to}`).join(", ")} — 적용 예정`);
         } else if (plan) customized.push(pin?.rteVersion && versionBelow(alignTo, pin.rteVersion) === true ? `pom.xml 5.x 버전 맞춤(${alignTo}): 템플릿이 이미 ${pin.rteVersion} 입니다 — 내리지 않습니다` : `pom.xml 5.x 버전 맞춤(${alignTo}): 이미 최신 — 바꿀 항목 없음`);
       }
+      if (bootNote) customized.push(`${bootNote} — 적용 예정`);
       if (hasProps) customized.push(`src/main/resources/application.properties (Globals.DbType=${opts.database}) — 적용 예정`);
       if (hasGlobals) customized.push(`${GLOBALS_PROPS_REL} (Globals.DbType=${opts.database}) — 적용 예정`);
       for (const g of extraGlobals) customized.push(`${g} (Globals.DbType=${opts.database}) — 파일에 설정이 있으면 적용 예정`);
@@ -670,6 +678,13 @@ export async function createProjectInternal(opts: CreateOptions, transactionStag
           }
           if (fixed) customized.push(`JUnit Jupiter ${jv}(${alignTo} parent): 테스트 ${fixed}개에 MediaType 단일 import 추가(와일드카드 import 겹침)`);
         }
+      }
+      if (boot && bootNote) {
+        pom = bootWebPom(pom, boot);
+        const testDir = path.join(stagingPath, "src/test/java/egovframework/example");
+        fs.mkdirSync(testDir, { recursive: true });
+        fs.writeFileSync(path.join(testDir, "BootWebTest.java"), BOOT_WEB_TEST, { flag: "wx" });
+        customized.push(bootNote);
       }
       fs.writeFileSync(pomPath, pom);
     }

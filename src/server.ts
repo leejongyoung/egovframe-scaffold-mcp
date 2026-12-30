@@ -10,6 +10,7 @@ import { runTests } from "./test-runner.js";
 import { syncCatalog, type CatalogSyncOptions } from "./catalog-sync.js";
 import { DOWNLOAD_TIMEOUT_MS, fetchWithTimeout } from "./shared.js";
 import { DB_TYPES, TEMPLATES, createProject, type CreateOptions } from "./project.js";
+import { BOOT_VERSIONS } from "./boot4.js";
 import { loadCatalog, searchComponents } from "./catalog.js";
 import { AI_STACKS, addAiComponents, loadAiCatalog, type AddAiComponentsOptions, type AiCatalog } from "./ai.js";
 import { ECC_DB_TYPES, addComponents, removeComponents, type AddComponentsOptions, type RemoveOptions } from "./components.js";
@@ -135,6 +136,7 @@ export function buildServer(opts: { lang?: "ko" | "en" } = {}): McpServer {
       dryRun: z.boolean().default(false).describe("true면 디스크에 쓰지 않고 생성 예정 내용만 미리보기"),
       alignParent: z.boolean().default(false).describe("true면 생성 직후 pom 의 5.x parent·RTE 버전을 최신 5.0.x(공식 parent 기준)로 맞춤. 기본 false = 공식 템플릿 그대로(Initializr 템플릿은 parent 5.0.0·5.0.1)"),
       rteVersion: z.enum(loadUpdateRules().versions as [string, ...string[]]).optional().describe("만들 프로젝트의 표준프레임워크 버전. 템플릿의 고정 버전(5.1.0)보다 낮으면 그 버전의 고정 커밋을 받고(저장소 템플릿만), pom 의 5.x parent·RTE 버전을 이 버전까지 올림. 미지정이면 템플릿 그대로"),
+      bootVersion: z.enum(BOOT_VERSIONS).optional().describe("개인 포크 실험: 고정 boot-web 5.1.0과 내장 hsql에 Spring Boot 4 / Framework 7을 적용합니다. ref는 생략합니다."),
     }, annotations: toolAnnotations("create_egovframe_project") },
     async (args) => {
       enforceAllowedRoots(args);
@@ -634,30 +636,32 @@ export function buildServer(opts: { lang?: "ko" | "en" } = {}): McpServer {
       apply: z.boolean().default(false).describe("true 면 2단계(적용). false(기본)면 진단만"),
       dryRun: z.boolean().default(true).describe("apply=true 일 때만 의미. true(기본)면 파일별 변경 미리보기만, false 면 실제로 치환(백업 생성)"),
       verify: z.boolean().default(false).describe("true 면 3단계(검증): 진단 후 compile 을 실행해 컴파일 오류를 수동 항목과 연결한 작업 목록을 반환(apply 와 함께 쓰지 않음, 빌드 도구 필요)"),
+      bootVersion: z.enum(BOOT_VERSIONS).optional().describe("개인 포크 실험: target=5.x에서 별도 parent·BOM이 없는 단일 Maven JAR을 Spring Boot 4 / Framework 7로 전환합니다."),
       skipComponents: z.boolean().default(false).describe("true 면 3.x 공통컴포넌트 디렉터리(재조립 권고 대상)의 자동 항목을 치환하지 않고 수동으로 남김"),
     }, outputSchema: OUTPUT_SCHEMAS.migrate_egovframe_project.shape, annotations: toolAnnotations("migrate_egovframe_project") },
     async (args) => {
       enforceAllowedRoots(args);
       if (isUpdateTarget(args.target)) {
         // v0.46: 5.x 안의 갱신
+        if (args.bootVersion) throw new Error("bootVersion은 target=5.x 전환에서만 선택할 수 있습니다.");
         const r = args.verify ? await verifyUpdate({ projectDir: args.projectDir, target: args.target })
           : args.apply ? await applyUpdate({ projectDir: args.projectDir, target: args.target, dryRun: args.dryRun })
           : updateProject({ projectDir: args.projectDir, target: args.target });
         const text = args.format === "json" ? JSON.stringify(stripEdits(r), null, 2) : renderUpdateMarkdown(r);
         return { content: [{ type: "text", text }], structuredContent: stripEdits(r) };
       }
-      const target = "5.x" as const;
+      const migration = { projectDir: args.projectDir, bootVersion: args.bootVersion, skipComponents: args.skipComponents };
       if (args.verify) {
-        const r = await verifyMigration({ projectDir: args.projectDir, target, skipComponents: args.skipComponents });
+        const r = await verifyMigration(migration);
         const text = args.format === "json" ? JSON.stringify(stripEdits(r), null, 2) : renderMigrationVerifyMarkdown(r);
         return { content: [{ type: "text", text }], structuredContent: stripEdits(r) };
       }
       if (args.apply) {
-        const r = await applyMigration({ projectDir: args.projectDir, target, dryRun: args.dryRun, skipComponents: args.skipComponents });
+        const r = await applyMigration({ ...migration, dryRun: args.dryRun });
         const text = args.format === "json" ? JSON.stringify(r, null, 2) : renderMigrationApplyMarkdown(r);
         return { content: [{ type: "text", text }], structuredContent: stripEdits(r) };
       }
-      const r = migrateProject({ projectDir: args.projectDir, target, skipComponents: args.skipComponents });
+      const r = migrateProject(migration);
       const text = args.format === "json" ? JSON.stringify(r, null, 2) : renderMigrationMarkdown(r);
       return { content: [{ type: "text", text }], structuredContent: stripEdits(r) };
     },

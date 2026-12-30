@@ -3075,6 +3075,13 @@
               "type": "boolean",
               "default": false
             },
+            "bootVersion": {
+              "type": "string",
+              "enum": [
+                "4.1.4",
+                "4.2.1"
+              ]
+            },
             "database": {
               "type": "string",
               "enum": [
@@ -7949,6 +7956,13 @@
             "apply": {
               "type": "boolean",
               "default": false
+            },
+            "bootVersion": {
+              "type": "string",
+              "enum": [
+                "4.1.4",
+                "4.2.1"
+              ]
             },
             "dryRun": {
               "type": "boolean",

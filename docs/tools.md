@@ -66,6 +66,7 @@
 - `outputDir` — 생성 위치 상위 디렉터리
 - `ref` — (선택) 내려받을 브랜치/태그/커밋. 미지정 시 **이 서버 버전이 고정한 커밋**(저장소 템플릿 10종, v1.26.2 — 각 템플릿의 5.1.0 갱신 커밋)·고정 지문(zip 템플릿)을 받아 같은 버전은 항상 같은 프로젝트를 만듭니다. upstream 최신은 `ref="main"`. 예: `main`, `v4.3.0`. zip 조달 템플릿에 `ref`를 주면 고정 지문 검증을 건너뛰며 결과에 그 사실이 표시됩니다.
 - `dryRun` — (선택, 기본 `false`) `true`면 디스크에 쓰지 않고 생성 예정 파일 수·적용 설정만 미리보기
+- `bootVersion` — 개인 포크에서 `template="boot-web"`, `database="hsql"`에 `4.1.4`(비교 기준) 또는 `4.2.1`(운영 후보)을 명시하면 고정된 5.1.0 템플릿의 지문을 확인한 뒤 Spring Boot 부모와 Framework 7, Java `--release 17`을 사용합니다. `ref`는 생략합니다. 생성한 프로젝트에서 `mvn -B verify`를 실행하면 내장 HSQL 게시글을 첫 화면에서 조회하는 시험을 실행합니다. `bootVersion`을 생략하면 기존 부모를 유지합니다. 공식 지원이나 운영 적합성을 뜻하지 않습니다.
 - `rteVersion` — (선택, v1.18) 생성 직후 pom 의 5.x parent·RTE 버전을 이 버전으로(`5.0.0`·`5.0.1`·`5.0.2`·`5.1.0`, alignParent 함의). `5.1.0` 은 태그 전 버전이라 안내를 남기고, 5.1.0 parent 가 올리는 JUnit 6 때문에 생기는 테스트의 `MediaType` 모호성(와일드카드 import 겹침)도 고칩니다(공식 simple-backend). 기본값은 5.0.x 그대로
 - `alignParent` — (선택, 기본 `false`) `true`면 생성 직후 pom 의 5.x parent·RTE 버전을 최신 5.0.x 로 맞춤(v0.46). 공식 Initializr 템플릿은 parent 5.0.0(web·boot-web)·5.0.1(그 밖)로 만들어집니다
 
@@ -144,6 +145,7 @@ generate_egovframe_config(
 - `apply` — `true` 면 2단계(적용). `dryRun`(기본 `true`)이면 파일별 변경 미리보기만, `false` 면 실제 치환
 - `verify` — `true` 면 3단계(검증): 진단 뒤 `compile` 을 실행해 컴파일 오류를 수동 항목과 연결한 작업 목록을 반환(빌드 도구 필요, 파일 무기록)
 - `skipComponents` — `true` 면 3.x 공통컴포넌트 디렉터리(재조립 권고 대상)의 자동 항목을 치환하지 않고 수동으로 남김
+- `bootVersion` — 개인 포크에서 `target="5.x"`로 이전하는 단일 Maven JAR 예제에 `4.1.4` 또는 `4.2.1`을 선택합니다. 별도 부모·BOM·프로필이 없는 프로젝트에서만 사용합니다. 먼저 미리보기를 확인하고 `apply=true, dryRun=false`로 적용한 뒤 같은 버전으로 `verify=true`를 호출해 컴파일합니다. 실제 시험은 `mvn -B verify`로 실행합니다. 기본 전환과 5.x 버전 갱신은 그대로 유지합니다.
 
 ```text
 migrate_egovframe_project(projectDir="/work/legacy-3.10-app")                       # 1단계 진단

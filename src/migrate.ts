@@ -6,6 +6,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { randomUUID } from "node:crypto";
 import { diagnoseProject } from "./diagnose.js";
+import { bootLabel, bootMigrationEdits, type BootVersion } from "./boot4.js";
 import { withFileTransaction } from "./file-transaction.js";
 import { detectBuildToolAt, failureSummary, runBuild, type BuildError, type Runner } from "./build-runner.js";
 import type { FailureKind } from "./maven-resilience.js";
@@ -86,6 +87,7 @@ export interface MigrateResult {
 export interface MigrateOptions {
   projectDir: string;
   target?: "5.x";
+  bootVersion?: BootVersion;
   maxFiles?: number;
   /** true 면 3.x 공통컴포넌트 소스(진단이 재조립 대상으로 표시한 디렉터리)의 항목을 auto 치환 대상에서 제외(manual 로 남김) */
   skipComponents?: boolean;
@@ -351,7 +353,7 @@ export function parsePomDeps(text: string): PomDep[] {
   return deps;
 }
 
-function scanPom(rel: string, text: string, rules: MigrationRules, push: (i: MigrationItem) => void, ctx: { eras: Set<SourceEra>; hasRte: boolean; has5xParent: boolean }) {
+function scanPom(rel: string, text: string, rules: MigrationRules, push: (i: MigrationItem) => void, ctx: { eras: Set<SourceEra>; hasRte: boolean; has5xParent: boolean }, boot?: BootVersion) {
   const ix = index(rules);
   const props = parsePomProperties(text);
   const t = rules.target;
@@ -472,7 +474,8 @@ function scanPom(rel: string, text: string, rules: MigrationRules, push: (i: Mig
         { start: d.gSpan.start, end: d.gSpan.end, replacement: jk.to.groupId },
         { start: d.aSpan.start, end: d.aSpan.end, replacement: jk.to.artifactId },
       ];
-      if (d.vSpan) edits.push({ start: d.vSpan.start, end: d.vSpan.end, replacement: jk.toVersion });
+      const version = boot && jk.to.artifactId === "jakarta.servlet-api" ? "6.1.0" : jk.toVersion;
+      if (d.vSpan) edits.push({ start: d.vSpan.start, end: d.vSpan.end, replacement: version });
       // 구현 좌표(JSTL 의 glassfish 등)가 pom 에 없으면 바로 뒤에 형제 <dependency> 를 삽입
       if (jk.also && !resulting.has(`${jk.also.groupId}:${jk.also.artifactId}`)) {
         resulting.add(`${jk.also.groupId}:${jk.also.artifactId}`);
@@ -481,7 +484,7 @@ function scanPom(rel: string, text: string, rules: MigrationRules, push: (i: Mig
         const scope = d.scope ? `\n${inner}<scope>${d.scope}</scope>` : "";
         edits.push({ start: d.block.end, end: d.block.end, replacement: `\n${ind}<dependency>\n${inner}<groupId>${jk.also.groupId}</groupId>\n${inner}<artifactId>${jk.also.artifactId}</artifactId>\n${inner}<version>${jk.also.version}</version>${scope}\n${ind}</dependency>` });
       }
-      push({ file: rel, line: d.line, kind: "jakarta-artifact", from: `${key}${verText}`, to: `${jk.to.groupId}:${jk.to.artifactId}:${jk.toVersion}${also}`, action: "auto", reason: jk.note != null ? tr(jk, "note") : L("Jakarta EE 9+ 좌표", "Jakarta EE 9+ coordinate"), edits });
+      push({ file: rel, line: d.line, kind: "jakarta-artifact", from: `${key}${verText}`, to: `${jk.to.groupId}:${jk.to.artifactId}:${version}${also}`, action: "auto", reason: jk.note != null ? tr(jk, "note") : L("Jakarta EE 9+ 좌표", "Jakarta EE 9+ coordinate"), edits });
       continue;
     }
     for (const lib of rules.libraries) {
@@ -581,6 +584,12 @@ export function migrateProject(opts: MigrateOptions): MigrateResult {
   const items: MigrationItem[] = [];
   const notes: string[] = [];
   const ctx = { eras: new Set<SourceEra>(), hasRte: false, has5xParent: false };
+  const boot = opts.bootVersion;
+  if (boot !== undefined) {
+    notes.push(bootLabel(boot));
+    if (diag.buildSystem !== "maven" || files.length >= maxFiles || files.some((file) => path.basename(file) === "pom.xml" && path.dirname(file) !== dir))
+      throw new Error("bootVersion은 전체를 스캔할 수 있는 단일 Maven 프로젝트에서만 선택할 수 있습니다.");
+  }
   const seen = new Set<string>();
   const push = (i: MigrationItem) => {
     const k = `${i.file}\u0000${i.line}\u0000${i.kind}\u0000${i.from}`;
@@ -601,7 +610,14 @@ export function migrateProject(opts: MigrateOptions): MigrateResult {
     const rel = path.relative(dir, abs).split(path.sep).join("/");
     const base = path.basename(abs);
     const ext = path.extname(abs);
-    if (base === "pom.xml") { scanPom(rel, text, rules, push, ctx); continue; }
+    if (base === "pom.xml") {
+      scanPom(rel, text, rules, push, ctx, boot);
+      if (boot) {
+        const edits = bootMigrationEdits(text, boot);
+        if (edits.length) push({ file: rel, line: lineAt(text, edits[0].start), kind: "parent", from: text.slice(edits[0].start, edits[0].end) || "(parent 없음)", to: `spring-boot-starter-parent:${boot}`, action: "auto", reason: bootLabel(boot), edits });
+      }
+      continue;
+    }
     if (base === "build.gradle" || base === "build.gradle.kts" || base === "settings.gradle" || base === "settings.gradle.kts") { scanGradle(rel, text, rules, push, ctx); continue; }
     if (base === "web.xml") { scanWebXml(rel, text, rules, push); scanTextLines(rel, text, rules, push, { rte: true, javax: true }); continue; }
     if (ext === ".xml") { scanSpringXmlNamespaces(rel, text, rules, push); scanTextLines(rel, text, rules, push, { rte: true, javax: true }); continue; }
@@ -612,7 +628,8 @@ export function migrateProject(opts: MigrateOptions): MigrateResult {
 
   // parent 권고: RTE 좌표를 쓰는 Maven 프로젝트인데 5.x parent 가 없으면 한 번만 안내(manual)
   const rootPom = files.find((f) => path.relative(dir, f) === "pom.xml");
-  if (rootPom && ctx.hasRte && !ctx.has5xParent) {
+  if (boot && !ctx.hasRte) throw new Error("bootVersion을 적용할 Maven RTE 의존성을 찾지 못했습니다.");
+  if (!boot && rootPom && ctx.hasRte && !ctx.has5xParent) {
     const p = rules.target.parents;
     push({
       file: "pom.xml", line: 1, kind: "parent", from: L("(parent 없음 또는 5.x parent 아님)", "(no parent, or not a 5.x parent)"),
@@ -864,10 +881,16 @@ export interface VerifyOptions extends MigrateOptions { timeoutMs?: number; runn
 const simpleName = (fq: string) => fq.replace(/\.$/, "").split(".").pop() ?? fq;
 const normRel = (dir: string, file: string) => {
   const abs = path.isAbsolute(file) ? file : path.join(dir, file);
-  return path.relative(dir, abs).split(path.sep).join("/");
+  const relative = path.relative(dir, abs);
+  // Maven은 심볼릭 링크를 푼 경로(예: macOS의 /private/tmp)로 오류를 보고합니다.
+  if (relative.startsWith(`..${path.sep}`) && fs.existsSync(dir)) {
+    const root = fs.realpathSync(dir);
+    if (abs.startsWith(root + path.sep)) return path.relative(root, abs).split(path.sep).join("/");
+  }
+  return relative.split(path.sep).join("/");
 };
 
-/** 컴파일 오류 하나를 진단 항목(수동 우선)과 연결한다(순수 함수, 테스트 대상). */
+/** 컴파일 오류 하나를 진단 항목(수동 우선)과 연결합니다. */
 export function linkBuildError(error: BuildError, items: MigrationItem[], rules: MigrationRules, projectDir: string): VerifyLink {
   const file = normRel(projectDir, error.file);
   const text = `${error.message} ${error.symbol ?? ""} ${error.location ?? ""}`;
@@ -905,6 +928,8 @@ export async function verifyMigration(opts: VerifyOptions): Promise<MigrateVerif
   const r = migrateProject(opts);
   const dir = r.projectDir;
   const base = { ...r, mode: "verify" as const };
+  if (opts.bootVersion && r.items.some((item) => item.kind === "parent" && item.action === "auto"))
+    throw new Error("선택한 Spring Boot 버전을 먼저 apply=true, dryRun=false로 적용해야 합니다.");
   if (!detectBuildToolAt(dir)) {
     return { ...base, build: { ran: false, success: null, errors: 0, reason: L("빌드 파일(pom.xml·build.gradle)이 없어 컴파일 검증을 건너뜀", "No build file (pom.xml/build.gradle); compile verification skipped") }, links: [], worklist: [], unlinked: [] };
   }

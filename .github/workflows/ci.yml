@@ -2,9 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, work, feat/spring7-boot4-compat]
   pull_request:
-    branches: [main]
+    branches: [main, work]
   workflow_dispatch:
 
 concurrency:
@@ -13,6 +13,34 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  spring7:
+    name: Boot ${{ matrix.boot }} / JDK ${{ matrix.java }} (개인 포크 실험)
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        java: ['17', '21', '25']
+        boot: ['4.1.4', '4.2.1']
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+          cache: npm
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: ${{ matrix.java }}
+          cache: maven
+          cache-dependency-path: |
+            src/boot4.ts
+            test/migrate-integration.mjs
+      - run: npm ci
+      - run: npm run build
+      - run: mvn -version
+      - name: Boot 웹 생성물과 전환 예제 빌드 및 시험
+        run: npm run test:migrate-integration -- ${{ matrix.boot }} ${{ matrix.java }}
+
   # 릴리스 게이트(빌드 + 오프라인 테스트 + MCP 핸드셰이크)를 지원 범위 전체에서 실행한다.
   # engines(node >=22)와 Windows 경로(프로세스 트리 종료, 경로 구분자, .cmd 래퍼)를 함께 검증한다.
   gate:

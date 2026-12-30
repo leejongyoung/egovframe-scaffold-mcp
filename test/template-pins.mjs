@@ -55,6 +55,10 @@ try {
   };
   globalThis.fetch = async (url) => { urls.push(String(url)); return new Response(repoZip(String(url).includes(ws.previous[0].commit) ? "5.0.1" : "5.1.0"), { status: 200 }); };
   const base = { template: "web-sample", groupId: "egovframework.example", outputDir: root, database: "mysql", dryRun: true };
+  const boot = { ...base, projectName: "boot-preview", template: "boot-web", database: "hsql", bootVersion: "4.2.1" };
+  await rejects(() => createProject({ ...boot, ref: "main" }), /bootVersion/, "고정 지문을 확인하지 않는 ref로는 Boot 전환을 거부합니다.");
+  await rejects(() => createProject({ ...boot, template: "simple-react" }), /bootVersion/, "Java가 없는 템플릿의 Boot 요청을 무시하지 않습니다.");
+  await rejects(() => createProject({ ...boot, bootVersion: "4.2.0" }), /bootVersion/, "허용 목록 밖의 Boot 버전은 다운로드 전에 거부합니다.");
   const d1 = await createProject({ ...base, projectName: "pin-cur" });
   assert(urls.at(-1).endsWith(`/zip/${ws.commit}`) && d1.ref === ws.commit && d1.template.pinned && d1.template.commit === ws.commit && d1.template.rteVersion === "5.1.0", "기본: 현재 고정 커밋을 받고 응답에 커밋·버전");
   assert(d1.customized.some((x) => x.includes("템플릿 고정 커밋") && x.includes(ws.commit.slice(0, 7)) && x.includes("표준프레임워크 5.1.0") && x.includes(`조사 ${ws.surveyedAt}`) && x.includes('ref="main"')), "안내: 고정 커밋 · 표준프레임워크 버전 · 조사일");

@@ -306,6 +306,9 @@ assert(renderMigrationMarkdown(r5).includes("전환 항목 없음"), "5.x → '�
 
 // ── 오류·경계 ─────────────────────────────────────────
 let threw = false;
+try { await applyMigration({ projectDir: modern, bootVersion: "4.1.4", dryRun: false }); } catch (e) { threw = /단일 Maven JAR/.test(e.message); }
+assert(threw && !existsSync(path.join(modern, "migration-backup")), "Boot 전환에서 기존 WAR 부모를 덮어쓰지 않습니다.");
+threw = false;
 try { migrateProject({ projectDir: path.join(legacy, "no-such-dir") }); } catch { threw = true; }
 assert(threw, "없는 디렉터리 → 예외");
 threw = false;

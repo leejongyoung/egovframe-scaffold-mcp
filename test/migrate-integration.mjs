@@ -129,7 +129,7 @@ public class SampleServiceImpl extends EgovAbstractServiceImpl implements Sample
 }
 `);
 
-try {
+async function verifyDefaultMigration() {
   const before = migrateProject({ projectDir: root });
   assert(before.sourceEra === "3.x" && before.summary.auto >= 8, `치환 전 진단: 3.x, auto ${before.summary.auto}건`);
   assert(before.items.every((i) => i.action === "auto" || i.kind === "parent"), `픽스처는 auto 항목(+parent 권고)만 가진다 (manual: ${before.items.filter((i) => i.action === "manual").map((i) => i.kind).join(",")})`);
@@ -162,10 +162,21 @@ public interface LegacyMapper {}
   assert(linked.length === v.links.length && v.unlinked.length === 0, `오류 전부 수동 항목과 연결 (연결 ${linked.length}/${v.links.length})`);
   const top = v.worklist.filter((w) => w.errors > 0);
   assert(top.length === 2 && top.every((w) => w.item.kind === "class-removed" && w.item.file.endsWith("LegacyMapper.java")), `작업 목록: 제거 클래스 2건 (${top.map((w) => `${w.item.from.split(".").pop()}:${w.errors}`).join(", ")})`);
+}
+
+try {
+  if (process.argv.length > 2) {
+    const { verifyBootProjects } = await import("./boot4.mjs");
+    await verifyBootProjects(root, process.argv[2], process.argv[3]);
+  } else {
+    await verifyDefaultMigration();
+  }
 } catch (error) {
   console.error(error instanceof Error ? error.stack ?? error.message : error);
   process.exitCode = 1;
 } finally {
   rmSync(root, { recursive: true, force: true });
 }
-if (process.exitCode) console.error(`migrate-integration FAIL (${n} assertions)`); else console.log(`migrate-integration OK (${n} assertions)`);
+if (process.argv.length === 2) {
+  if (process.exitCode) console.error(`migrate-integration FAIL (${n} assertions)`); else console.log(`migrate-integration OK (${n} assertions)`);
+}
