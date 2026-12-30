@@ -20,7 +20,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: leejongyoung/egovframe-docs
-          ref: 78762e52ac5e2978719599792e076b41e6429531
+          ref: 7daabf5ebef37ab41700ac75356b8e839d043ba5
           sparse-checkout: |
             /scripts/fork_github.py
             /scripts/monitor_upstream_prs.py
@@ -32,4 +32,10 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           UPSTREAM_REPOSITORY: EricSeokgon/egovframe-scaffold-mcp
           MONITOR_ISSUE: '12'
-        run: python3 scripts/monitor_upstream_prs.py --publish
+        # Remove each reviewed head when its PR closes. New revisions require the normal branch name.
+        run: >-
+          python3 scripts/monitor_upstream_prs.py --publish
+          --legacy-head https://github.com/EricSeokgon/egovframe-scaffold-mcp/pull/123
+          fix/tomcat-ko-startup d2f86834cefeb354f44c28d9ca11dcfc3fe189ad
+          --legacy-head https://github.com/EricSeokgon/egovframe-scaffold-mcp/pull/124
+          ci/migration-corpus-cache-node24 b3761b981d176a13b83dc788e9f80aa2d2d7b3b1
