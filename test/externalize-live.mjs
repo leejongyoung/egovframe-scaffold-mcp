@@ -3,7 +3,7 @@
 //       verify=true 로 원래 값을 환경 변수로 주고 실제 기동 통과(내장 HSQL), 보안약점 hardcoded-config-password 감소, 결과에 원래 값 없음
 //   (2) 공식 web·boot-web: 비밀 값 0(web 의 context-datasource.xml 리터럴은 주석 안 — 오탐 없음)
 //   (3) 공식 공통컴포넌트 코퍼스 4.3.2·3.10.0: 암호화 값은 그대로(4.x 는 egov-crypto 가 파일을 직접 읽음), 키는 수동 1, 3.10.0 의 SNS 비밀 2건은 자리표시자 대상
-import { mkdtempSync, rmSync, readFileSync, existsSync } from "node:fs";
+import { mkdtempSync, rmSync, readFileSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { loadCorpus, materializeEntry } from "../scripts/corpus-lib.mjs";
@@ -20,7 +20,14 @@ const C = "src/main/resources/egovframework/egovProps/conf/egov-crypto-config.pr
 try {
   // (1) portal-site
   const portal = await mk("portal-site");
-  const before = readFileSync(path.join(portal, G), "utf8");
+  const globals = path.join(portal, G);
+  const original = readFileSync(globals, "utf8");
+  const empty = await m.externalizeConfig({ projectDir: portal });
+  assert(/^Globals\.Password[ \t]*=[ \t]*$/m.test(original) && !empty.findings.some((f) => f.file === G && f.key === "Globals.Password" && f.action === "env"), "portal-site: 빈 DB 암호는 외부화 대상에서 제외");
+  // 공식 템플릿에서 DB 계정이 빠져, 평문을 쓰는 기존 프로젝트는 임시 사본에서만 재현합니다.
+  const sample = "portal-test-only";
+  const before = original.replace(/^Globals\.Password[ \t]*=[ \t]*$/m, `Globals.Password = ${sample}`);
+  writeFileSync(globals, before);
   const dry = await m.externalizeConfig({ projectDir: portal });
   info(`portal-site 계획: ${JSON.stringify(dry.summary)} · 보안약점 ${dry.secureCoding.before}`);
   assert(dry.runtime === "tomcat" && dry.findings.some((f) => f.key === "Globals.Password" && f.action === "env" && f.envName === "EGOV_PASSWORD") && dry.findings.filter((f) => f.file === C && f.action === "crypto-path").length === 2 && dry.findings.some((f) => f.key === "Globals.File.algorithmKey" && f.action === "manual"), "portal-site: Globals.Password → env, 암호화 키 2 → 외부 파일, 첨부파일 키는 수동(직접 읽음)");
@@ -30,10 +37,10 @@ try {
   info(`portal-site 적용+기동: ${r.verify?.success ? "기동" : `실패 ${r.verify?.cause?.kind}: ${r.verify?.cause?.summary?.slice(0, 160)}`} · ${Math.round((Date.now() - t0) / 1000)}초 · 보안약점 ${r.secureCoding.before} → ${r.secureCoding.after}`);
   assert(r.verify?.ran && r.verify.success === true && !r.rolledBack, `원래 값을 환경 변수(${r.verify?.env.join(", ")})로 주고 실제 기동 통과${r.verify?.success ? "" : `\n${r.verify?.cause?.hint ?? ""}`}`);
   const g = readFileSync(path.join(portal, G), "utf8");
-  assert(g.includes("Globals.Password = ${EGOV_PASSWORD}") && /^Globals\.CryptoConfigPath=\$\{EGOV_CRYPTO_CONFIG:\}/m.test(g) && !g.includes("= pst01"), "globals.properties: 자리표시자·CryptoConfigPath");
+  assert(g.includes("Globals.Password = ${EGOV_PASSWORD}") && /^Globals\.CryptoConfigPath=\$\{EGOV_CRYPTO_CONFIG:\}/m.test(g) && !g.includes(sample), "globals.properties: 자리표시자·CryptoConfigPath");
   const c = readFileSync(path.join(portal, C), "utf8");
   assert(/^# algorithmKey = /m.test(c) && !/^algorithmKey\s*=/m.test(c) && existsSync(path.join(portal, "deploy/secrets/egov-crypto-config.properties.example")), "crypto config 의 키 줄 제거, 외부 본 예시 생성");
-  assert(r.secureCoding.after !== null && r.secureCoding.after < r.secureCoding.before && !JSON.stringify(r).includes("pst01") && !readFileSync(r.planPath, "utf8").includes("pst01") && readFileSync(path.join(r.backupDir, G), "utf8") === before, "보안약점 감소, 결과·plan 에 원래 값 없음, 백업에 원본");
+  assert(r.secureCoding.after !== null && r.secureCoding.after < r.secureCoding.before && !JSON.stringify(r).includes(sample) && !readFileSync(r.planPath, "utf8").includes(sample) && readFileSync(path.join(r.backupDir, G), "utf8") === before, "보안약점 감소, 결과·plan 에 원래 값 없음, 백업에 원본");
   const again = await m.externalizeConfig({ projectDir: portal });
   assert(again.summary.env === 0 && again.summary.cryptoPath === 0, "멱등: 다시 실행하면 바꿀 것 없음");
 
