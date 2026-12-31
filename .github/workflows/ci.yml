@@ -1,7 +1,7 @@
-name: Generated CRUD database checks
+name: Generated CRUD HTTP checks
 on:
   push:
-    branches: [ci/verify-crud-database]
+    branches: [ci/verify-crud-http]
 permissions:
   contents: read
 jobs:
@@ -19,8 +19,7 @@ jobs:
       - uses: actions/checkout@v5
         with:
           path: probe
-          sparse-checkout: test/CrudDatabaseTest.java
-          sparse-checkout-cone-mode: false
+          sparse-checkout: test/http
           persist-credentials: false
       - uses: actions/setup-node@v5
         with:
@@ -32,16 +31,36 @@ jobs:
           java-version: ${{ matrix.java }}
       - run: npm ci
       - run: npm run build
-      - name: Exercise generated services and original mapper XML on HSQLDB
+      - name: Generate both projects and exercise Boot HTTP through Spring MVC
         run: |
           mvn -version
           export MAVEN_CMD="$RUNNER_TEMP/verify-crud"
           cat > "$MAVEN_CMD" <<'SH'
           #!/usr/bin/env bash
           set -euo pipefail
-          cp "$GITHUB_WORKSPACE/probe/test/CrudDatabaseTest.java" src/test/java/egovframework/example/
-          mvn "$@" -DskipTests=false -Dtest=BoardServiceTest,NoticeServiceTest,FaqServiceTest,CrudDatabaseTest
-          cp target/surefire-reports/TEST-egovframework.example.CrudDatabaseTest.xml "$RUNNER_TEMP/${PWD##*/}.xml"
+          probe="$GITHUB_WORKSPACE/probe/test/http"
+          tests=BoardServiceTest,NoticeServiceTest,FaqServiceTest
+          case "${PWD##*/}" in
+            crud-boot-smoke)
+              mkdir -p src/test/resources
+              cp "$probe/crud.sql" src/test/resources/
+              cp "$probe/CrudWebTest.java" src/test/java/egovframework/example/
+              mvn "$@" -DskipTests=false -Dtest="$tests,CrudWebTest"
+              cp target/surefire-reports/TEST-egovframework.example.CrudWebTest.xml "$RUNNER_TEMP/boot.xml"
+              ;;
+            crud-classic-smoke)
+              cat "$probe/crud.sql" >> DATABASE/hsql/all_sample_ddl_hsql.sql
+              for entity in board notice faq; do
+                cp "src/main/resources/egovframework/mapper/egovframework/example/$entity/$entity/${entity}_mapper.xml" \
+                  src/main/resources/egovframework/sqlmap/example/mappers/
+                jsp="src/main/webapp/WEB-INF/jsp/egovframework/example/$entity"
+                cp "$jsp/$entity/"*.jsp "$jsp/"
+              done
+              mvn "$@" -DskipTests=false -Dtest="$tests"
+              cp target/*.war "$RUNNER_TEMP/ROOT.war"
+              ;;
+            *) exit 1 ;;
+          esac
           SH
           chmod +x "$MAVEN_CMD"
           npm run test:crud-integration
@@ -49,11 +68,27 @@ jobs:
           import os
           from pathlib import Path
           from xml.etree import ElementTree
-          for profile in ('boot', 'classic'):
-              report = Path(os.environ['RUNNER_TEMP']) / f'crud-{profile}-smoke.xml'
-              suite = ElementTree.parse(report).getroot()
-              assert all(suite.get(key) == '0' for key in ('skipped', 'errors', 'failures'))
-              tests = {case.get('name') for case in suite.findall('testcase')}
-              assert tests == {'boardCommitRollbackAndDelete', 'noticeDefaultsAndSearchByColumn', 'faqPageBoundaryAndSearchCount'}
-              print(profile, 'HSQLDB:', ', '.join(sorted(tests)))
+          suite = ElementTree.parse(Path(os.environ['RUNNER_TEMP']) / 'boot.xml').getroot()
+          assert all(suite.get(key) == '0' for key in ('skipped', 'errors', 'failures'))
+          assert [case.get('name') for case in suite.findall('testcase')] == ['throughDispatcherServlet']
+          print('Boot HTTP: Board CRUD, Notice defaults and search, Faq paging passed')
           PY
+      - name: Exercise Classic HTTP and JSP on Tomcat
+        run: |
+          docker run -d --name classic -p 127.0.0.1:8080:8080 \
+            -v "$RUNNER_TEMP/ROOT.war:/usr/local/tomcat/webapps/ROOT.war:ro" \
+            tomcat:10.1-jdk${{ matrix.java }}-temurin
+          docker exec classic java -version
+          curl -fsS --retry 20 --retry-delay 2 --retry-all-errors --max-time 20 \
+            http://127.0.0.1:8080/ -o /dev/null
+          python3 probe/test/http/classic.py
+          google-chrome --headless --disable-gpu --dump-dom \
+            'http://127.0.0.1:8080/faq/faqList.do?pageIndex=2' > "$RUNNER_TEMP/page.html"
+          grep -F '<td>설치 6</td>' "$RUNNER_TEMP/page.html"
+          grep -F '<td>설치 7</td>' "$RUNNER_TEMP/page.html"
+      - name: Diagnose failed Classic requests
+        if: failure()
+        run: |
+          if docker inspect classic > /dev/null 2>&1; then
+            docker logs classic 2>&1 | tail -90
+          fi
