@@ -12,6 +12,11 @@ import javax.sql.DataSource;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.ibatis.session.SqlSessionFactory;
+import org.egovframe.rte.fdl.cmmn.trace.LeaveaTrace;
+import org.egovframe.rte.fdl.cmmn.trace.handler.DefaultTraceHandler;
+import org.egovframe.rte.fdl.cmmn.trace.handler.TraceHandler;
+import org.egovframe.rte.fdl.cmmn.trace.manager.DefaultTraceHandleManager;
+import org.egovframe.rte.fdl.cmmn.trace.manager.TraceHandlerService;
 import org.junit.jupiter.api.Test;
 import org.mybatis.spring.SqlSessionFactoryBean;
 import org.springframework.boot.autoconfigure.web.servlet.DispatcherServletAutoConfiguration;
@@ -25,6 +30,7 @@ import org.springframework.context.annotation.Import;
 import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
 import org.springframework.jdbc.datasource.embedded.EmbeddedDatabaseBuilder;
 import org.springframework.jdbc.datasource.embedded.EmbeddedDatabaseType;
+import org.springframework.util.AntPathMatcher;
 import org.springframework.web.servlet.config.annotation.EnableWebMvc;
 
 class CrudWebTest {
@@ -33,6 +39,17 @@ class CrudWebTest {
     @ComponentScan({"egovframework.example.board", "egovframework.example.notice", "egovframework.example.faq"})
     @Import({CrudMapperConfig.class, ServletWebServerFactoryAutoConfiguration.class, DispatcherServletAutoConfiguration.class})
     static class Web {
+        @Bean
+        LeaveaTrace leaveaTrace() {
+            var manager = new DefaultTraceHandleManager();
+            manager.setReqExpMatcher(new AntPathMatcher());
+            manager.setPatterns(new String[]{"*"});
+            manager.setHandlers(new TraceHandler[]{new DefaultTraceHandler()});
+            var trace = new LeaveaTrace();
+            trace.setTraceHandlerServices(new TraceHandlerService[]{manager});
+            return trace;
+        }
+
         @Bean
         DataSource dataSource() {
             return new EmbeddedDatabaseBuilder().generateUniqueName(true).setType(EmbeddedDatabaseType.HSQL)
